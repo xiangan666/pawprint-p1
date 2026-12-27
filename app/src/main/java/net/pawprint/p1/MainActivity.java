@@ -31,17 +31,24 @@ import android.widget.FrameLayout;
 import org.json.JSONException;
 import org.json.JSONObject;
 import java.io.ByteArrayInputStream;
+import java.io.File;
 import java.io.OutputStream;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public final class MainActivity extends Activity {
-    private static final int ACCESS = 301, EXPORT = 302;
+    private static final int ACCESS = 301, EXPORT = 302, EXPORT_LOG = 303;
+    private static final String PROFILE = "爪印工坊 v1.0.1 · LPAPI 2.2.20261021 · Android API " + Build.VERSION.SDK_INT;
     private static final String ORIGIN = "file:///android_asset/";
     private final ExecutorService fileWriter = Executors.newSingleThreadExecutor();
     private WebView page;
     private P1Printer printer;
     private SharedPreferences storage;
+    private MaintenanceLog history;
+    private boolean recording;
     private byte[] exportBytes;
     private boolean destroyed, pageLoaded;
 
@@ -49,7 +56,10 @@ public final class MainActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         storage = getSharedPreferences("pawprint", MODE_PRIVATE);
-        printer = new P1Printer(this::send);
+        history = new MaintenanceLog(new File(getNoBackupFilesDir(), "maintenance"));
+        recording = storage.getBoolean("recording", true);
+        log("[启动] " + PROFILE);
+        printer = new P1Printer(this::send, this::log);
         FrameLayout frame = new FrameLayout(this);
         frame.setBackgroundColor(Color.rgb(255, 250, 244));
         page = new WebView(this);
@@ -92,12 +102,24 @@ public final class MainActivity extends Activity {
             }
             @Override public void onPageFinished(WebView view, String url) { pageLoaded = true; }
         });
+        page.setWebChromeClient(new android.webkit.WebChromeClient() {
+            @Override public boolean onConsoleMessage(android.webkit.ConsoleMessage message) {
+                if (message.messageLevel() == android.webkit.ConsoleMessage.MessageLevel.ERROR) {
+                    String src = message.sourceId();
+                    String file = (ORIGIN+"studio.js").equals(src) ? "studio.js" :
+                            (ORIGIN+"label.js").equals(src) ? "label.js" : "WebView";
+                    log("[界面错误] " + file + ":" + message.lineNumber());
+                }
+                return true;
+            }
+        });
         page.addJavascriptInterface(new AppBridge(), "PawAndroid");
         page.loadUrl(ORIGIN + "index.html");
     }
 
     private final class AppBridge {
         @JavascriptInterface public String read() { return storage.getString("studio", "{}"); }
+        @JavascriptInterface public String lastTrace() { return storage.getString("lastTrace", ""); }
         @JavascriptInterface public boolean save(String state) {
             if (state == null || state.length() > 512000) return false;
             storage.edit().putString("studio", state).apply();
@@ -109,8 +131,44 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void log(String facts) {
+        if (!recording || destroyed) return;
+        String line = history.line(facts);
+        fileWriter.execute(() -> history.append(line));
+    }
+
+    private void showLogs() {
+        fileWriter.execute(() -> {
+            String text = MaintenanceLog.tail(history.read());
+            runOnUiThread(() -> send("logs", "text", text, "enabled", recording));
+        });
+    }
+
+    private void clearLogs() {
+        if (printer.busy()) { send("notice", "message", "请等本次打印结束后再清空"); return; }
+        storage.edit().remove("lastTrace").apply();
+        send("trace", "text", "");
+        fileWriter.execute(() -> {
+            boolean ok = history.clear();
+            runOnUiThread(() -> {
+                if (destroyed) return;
+                showLogs();
+                send("notice", "message", ok ? "本机日志已清空" : "清空失败，请检查存储");
+            });
+        });
+    }
+
+    private void exportLogs() {
+        String time = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(new Date());
+        startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("text/plain").putExtra(Intent.EXTRA_TITLE, "PawPrint-log-" + time + ".txt"), EXPORT_LOG);
+    }
+
     private void send(String type, Object... fields) {
         if (destroyed) return;
+        if ("trace".equals(type) && recording && !"".equals(fields[1])) {
+            storage.edit().putString("lastTrace", (String) fields[1]).apply();
+        }
         JSONObject event = new JSONObject();
         try {
             event.put("type", type);
@@ -129,20 +187,36 @@ public final class MainActivity extends Activity {
                 case "connect": printer.connect(msg.getInt("id"), msg.getInt("search")); break;
                 case "disconnect": printer.disconnect(); break;
                 case "sync": printer.state(); break;
+                case "logs": showLogs(); break;
+                case "exportLogs": exportLogs(); break;
+                case "clearLogs": clearLogs(); break;
+                case "record":
+                    recording = msg.getBoolean("enabled");
+                    storage.edit().putBoolean("recording", recording).apply();
+                    if (recording) log("[记录恢复] " + PROFILE);
+                    showLogs();
+                    break;
                 case "bluetooth": startActivity(new Intent(Settings.ACTION_BLUETOOTH_SETTINGS)); break;
                 case "location": startActivity(new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)); break;
                 case "permissions": startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                         Uri.parse("package:" + getPackageName()))); break;
+                case "probe": printer.print(null, LabelSpec.probe(msg.getInt("w"), msg.getInt("h"))); break;
                 case "print": case "export": output(msg); break;
             }
         } catch (SecurityException e) {
+            log("[权限异常] " + MaintenanceLog.fault(e));
             printer.reset("请在系统设置中允许蓝牙相关权限");
-        } catch (JSONException | IllegalArgumentException e) {
+        } catch (JSONException e) {
+            log("[参数错误] " + MaintenanceLog.fault(e));
             send("error", "message", "请检查标签尺寸、图片及打印设置");
+        } catch (IllegalArgumentException e) {
+            log("[参数异常] " + MaintenanceLog.fault(e));
+            printer.reset("参数异常，请检查标签尺寸和打印设置");
         } catch (android.content.ActivityNotFoundException e) {
             exportBytes = null;
             send("error", "message", "手机缺少对应的系统应用");
         } catch (RuntimeException | LinkageError e) {
+            log("[设备异常] " + MaintenanceLog.fault(e));
             printer.reset("设备服务异常，请检查蓝牙后重试");
         }
     }
@@ -153,6 +227,7 @@ public final class MainActivity extends Activity {
                 : new String[]{ Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION };
         for (String permission : required) {
             if (checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) {
+                log("[权限] " + (nearby ? "附近设备" : "旧版定位") + (request ? " 请求授权" : " 未获授权"));
                 if (request) requestPermissions(required, ACCESS);
                 else send("error", "message", nearby ? "请允许「附近的设备」权限，再搜索 P1" : "此 Android 版本需要位置权限才能搜索蓝牙设备");
                 return;
@@ -160,6 +235,7 @@ public final class MainActivity extends Activity {
         }
         BluetoothManager manager = getSystemService(BluetoothManager.class);
         BluetoothAdapter adapter = manager == null ? null : manager.getAdapter();
+        log("[蓝牙] 权限已授予，适配器" + (adapter == null ? "不可用" : adapter.isEnabled() ? "开启" : "关闭"));
         if (adapter == null) send("error", "message", "这台设备不支持蓝牙，可改为导出标签图片");
         else if (!adapter.isEnabled()) send("error", "message", "蓝牙未开启，请先开启手机蓝牙");
         else printer.scan(adapter);
@@ -168,13 +244,17 @@ public final class MainActivity extends Activity {
     @Override public void onRequestPermissionsResult(int code, String[] names, int[] results) {
         super.onRequestPermissionsResult(code, names, results);
         if (code == ACCESS && !destroyed) {
-            try { scan(false); } catch (RuntimeException | LinkageError e) { printer.reset("蓝牙初始化失败，请检查权限和蓝牙开关"); }
+            try { scan(false); } catch (RuntimeException | LinkageError e) {
+                log("[初始化异常] " + MaintenanceLog.fault(e));
+                printer.reset("蓝牙初始化失败，请检查权限和蓝牙开关");
+            }
         }
     }
 
     private void output(JSONObject msg) throws JSONException {
         LabelSpec spec = new LabelSpec(msg.getInt("w"), msg.getInt("h"), msg.getInt("copies"),
-                msg.getInt("density"), msg.getInt("speed"), msg.getInt("gap100"), msg.getInt("shiftDots"));
+                msg.getInt("density"), msg.getInt("speed"), msg.getInt("gap100"), msg.getInt("shiftDots"),
+                msg.optBoolean("light", true));
         byte[] data = Base64.decode(msg.getString("png"), Base64.DEFAULT);
         BitmapFactory.Options flags = new BitmapFactory.Options();
         flags.inJustDecodeBounds = true;
@@ -198,7 +278,22 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int code, int result, Intent data) {
         super.onActivityResult(code, result, data);
-        if (code != EXPORT) return;
+        if (code != EXPORT && code != EXPORT_LOG) return;
+        if (code == EXPORT_LOG) {
+            if (result != RESULT_OK || data == null || data.getData() == null) return;
+            Uri destination = data.getData();
+            fileWriter.execute(() -> {
+                try (OutputStream out = getContentResolver().openOutputStream(destination, "wt")) {
+                    if (out == null) throw new java.io.IOException();
+                    history.writeReport(out, PROFILE);
+                } catch (Exception e) {
+                    runOnUiThread(() -> send("notice", "message", "日志写入失败，请选择其他位置"));
+                    return;
+                }
+                runOnUiThread(() -> send("notice", "message", "打印日志已保存为 TXT"));
+            });
+            return;
+        }
         byte[] bytes = exportBytes;
         exportBytes = null;
         if (result != RESULT_OK || data == null || data.getData() == null) return;
@@ -227,6 +322,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        log("[结束] 关闭应用会话，打印任务在途=" + printer.busy());
         destroyed = true;
         printer.dispose();
         fileWriter.shutdown();

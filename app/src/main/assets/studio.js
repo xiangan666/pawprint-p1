@@ -5,7 +5,7 @@
   const native = window.PawAndroid;
   const post = (action, extra={}) => native && native.post(JSON.stringify({action,...extra}));
   const sample = {name:'无线机械键盘',number:'ZC-2026-001',dept:'设计部',owner:'林小满',place:'A 座 302',title:'固定资产',code:''};
-  const defaults = {w:48,h:30,template:'cat',density:15,speed:1,gap100:300,shiftDots:0};
+  const defaults = {w:48,h:30,template:'cat',light:true,density:6,speed:1,gap100:300,shiftDots:0};
   const templates = {cat:'猫咪工牌',grid:'经典表格',bar:'条码档案',minimal:'简约大字'};
   const presets = [[48,30],[40,30],[40,25],[30,20],[48,40],[40,40]];
   const keys = Object.keys(sample);
@@ -25,10 +25,12 @@
     catch (_) { return {}; }
   }
   function config(c={}) {
+    // v1.0.0 had no light flag and defaulted to maximum density, including on saved labels.
+    const light=c.light!==false;
     return {
       w:range(c.w,30,48,48),h:range(c.h,20,60,30),
       template:Object.keys(templates).includes(c.template)?c.template:'cat',
-      density:range(c.density,1,15,15),speed:range(c.speed,1,5,1),
+      light,density:Math.min(range(c.density,1,15,6),light?6:15),speed:range(c.speed,1,5,1),
       gap100:range(c.gap100,0,1000,300),shiftDots:range(c.shiftDots,-24,24,0)
     };
   }
@@ -162,6 +164,8 @@
   }
   for (let gap=0;gap<=1000;gap+=50) $('gap100').add(new Option(`${(gap/100).toFixed(2)} mm`,String(gap)));
   function settings() {
+    $('light').checked=cfg.light;
+    $('density').max=cfg.light?'6':'15';
     for (const k of ['density','speed','shiftDots','gap100']) $(k).value=String(cfg[k]);
     for (const s of all('.range input')) s.style.setProperty('--pct',`${100*(s.value-s.min)/(s.max-s.min)}%`);
     $('densityValue').textContent=cfg.density+(cfg.density===15?' · 最浓':cfg.density===1?' · 最淡':'');
@@ -171,8 +175,40 @@
   for (const k of ['density','speed','shiftDots','gap100']) {
     $(k).oninput=()=>{ cfg[k]=Number($(k).value); settings(); store(); };
   }
+  $('light').onchange=()=>{
+    cfg.light=$('light').checked;
+    if (cfg.light) cfg.density=Math.min(6,cfg.density);
+    settings(); paint(); store();
+  };
   $('resetSettings').onclick=()=>{
-    cfg={...defaults,w:cfg.w,h:cfg.h,template:cfg.template}; settings(); store(); toast('已恢复 P1 浓度、速度、间隙与偏移');
+    cfg={...defaults,w:cfg.w,h:cfg.h,template:cfg.template}; settings(); paint(); store(); toast('已恢复轻印模式与 P1 参数');
+  };
+  function showTrace(text) {
+    $('receipt').textContent=text||'';
+    $('lastJob').hidden=!text;
+  }
+  function openLog() {
+    if (sheet==='devices') closeSheet();
+    showSheet('logPanel','打印日志');
+    $('logText').textContent=native?'正在读取…':'在 Android 应用中可查看蓝牙及打印日志。';
+    for (const key of ['recordLog','refreshLogs','clearLogs','exportLogs']) $(key).disabled=!native;
+    post('logs');
+  }
+  $('logButton').onclick=$('deviceLog').onclick=openLog;
+  $('refreshLogs').onclick=()=>post('logs');
+  $('exportLogs').onclick=()=>post('exportLogs');
+  $('recordLog').onchange=()=>post('record',{enabled:$('recordLog').checked});
+  $('clearLogs').onclick=()=>confirmAction('清空打印日志','将删除本机日志和最近一次打印回执，不会删除标签或已导出的文件。','清空',()=>{
+    post('clearLogs'); openLog();
+  },openLog);
+  $('probe').onclick=()=>{
+    if (status!=='ready') return deviceSheet();
+    if (sending) return;
+    confirmAction('轻量试印 1 张',`仅印小字「P1」，${cfg.w} × ${cfg.h} mm，浓度 4、速度 1，不印资产内容。若曾突然关机，先确认微打能正常打印；再关机请停止使用。`,'试印 1 张',()=>{
+      if (status!=='ready'||sending) return toast('连接状态已变，请确认设备后再操作');
+      sending=true; updatePrinter(); $('lastJob').open=true;
+      post('probe',{w:cfg.w,h:cfg.h});
+    });
   };
   function highlightSize() {
     [...$('presets').children].forEach((b,i)=>b.setAttribute('aria-pressed',
@@ -255,6 +291,8 @@
     $('device').classList.toggle('connected',online);
     $('device').querySelector('span').textContent=online?'已连接':status==='connecting'?'连接中':'连接 P1';
     $('print').disabled=sending||status==='connecting';
+    $('probe').disabled=sending||status==='connecting';
+    $('clearLogs').disabled=sending||!native;
     $('print').querySelector('span').textContent=sending?'打印中…':'一键打印';
     counts();
     if (sheet!=='devices') return;
@@ -287,10 +325,24 @@
     if (report.error) return toast(report.error);
     if (sending || status==='connecting') return;
     if (status!=='ready') return deviceSheet();
-    output('print');
+    if (cfg.density>10) {
+      confirmAction('确认高浓度打印',`当前浓度为 ${cfg.density}。若出现过打印时突然关机，请取消，先开启轻印模式。`,'继续打印',()=>{
+        if (status==='ready'&&!sending) output('print');
+      });
+    } else output('print');
   };
   window.pawEvent=evt=>{
-    if (evt.type==='devices' && sheet==='devices' && status==='offline') {
+    if (evt.type==='logs' && sheet==='logPanel') {
+      $('recordLog').checked=evt.enabled;
+      $('logHelp').textContent=(evt.enabled?'记录中。':'记录已暂停，已有日志保留。')+'仅存本机，最多约 384 KB。不记录资产、二维码和设备标识。';
+      $('logText').textContent=evt.text||'暂无记录。';
+      $('logText').scrollTop=$('logText').scrollHeight;
+      $('exportLogs').disabled=!evt.text;
+      $('clearLogs').disabled=sending;
+    } else if (evt.type==='trace') {
+      showTrace(evt.text);
+      if (sheet==='logPanel') post('logs');
+    } else if (evt.type==='devices' && sheet==='devices' && status==='offline') {
       const list=$('printers'); list.textContent=''; scanActive=evt.scanning;
       $('deviceHint').textContent=evt.items.length?'点选自己的 P1 进行连接。':evt.scanning?'正在搜索附近的 P1…':'未发现 P1，请检查蓝牙、权限和电源。';
       for (const item of evt.items) {
@@ -315,6 +367,7 @@
     } else if (evt.type==='result') {
       sending=false;
       if (status==='printing') status='ready';
+      if (!evt.ok) $('lastJob').open=true;
       if (evt.ok) {
         const stage=document.querySelector('.stage');
         stage.classList.remove('fed'); void stage.offsetWidth; stage.classList.add('fed');
@@ -329,4 +382,6 @@
     } else if (evt.type==='notice') toast(evt.message);
   };
   fill(); counts(); changeTab('edit'); post('sync');
+  if (native && typeof native.lastTrace==='function') showTrace(native.lastTrace());
+  if (initial.cfg && initial.cfg.light===undefined && initial.cfg.density>6) toast('升级已开启轻印模式，旧标签浓度已调至 6 以内');
 })();

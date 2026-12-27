@@ -71,6 +71,8 @@
     if (!name || !number) errors.push('请填写资产名称和编号');
 
     function line(x1,y1,x2,y2,dash=[]) {
+      // Break only decorative horizontal rules, never barcode/QR modules.
+      if (cfg.light && y1===y2 && Math.abs(x2-x1)>W/3) dash=[3,6];
       c.setLineDash(dash); c.lineWidth=2; c.beginPath(); c.moveTo(round(x1),round(y1));
       c.lineTo(round(x2),round(y2)); c.stroke(); c.setLineDash([]);
     }
@@ -100,7 +102,9 @@
       });
     }
     if (T!=='minimal') {
+      if (cfg.light) c.setLineDash([4,8]);
       c.lineWidth=round(2.7*S); path(c,m-3,m-3,inner+6,H-2*m+6,T==='cat'?14*S:4); c.stroke();
+      c.setLineDash([]);
     }
     const x=m+round(12*S), right=W-x, width=W-2*x;
     if (T==='cat') {

@@ -3,7 +3,7 @@
 [![编辑器与标签测试](https://github.com/xiangan666/pawprint-p1/actions/workflows/ci.yml/badge.svg)](https://github.com/xiangan666/pawprint-p1/actions/workflows/ci.yml)
 [![Android 8.0+](https://img.shields.io/badge/Android-8.0%2B-388675)](https://github.com/xiangan666/pawprint-p1/releases/latest)
 
-**[下载 Android 安装包](https://github.com/xiangan666/pawprint-p1/releases/download/v1.0.0/PawPrint-P1-v1.0.0.apk)** · [版本与校验文件](https://github.com/xiangan666/pawprint-p1/releases/tag/v1.0.0)
+**[下载 Android 安装包](https://github.com/xiangan666/pawprint-p1/releases/download/v1.0.1/PawPrint-P1-v1.0.1.apk)** · [版本与校验文件](https://github.com/xiangan666/pawprint-p1/releases/tag/v1.0.1)
 
 给德佟印立方 P1 用的离线资产标签编辑器。小橘猫负责看着出纸，你负责填好资产编号。连接后点一次「一键打印」，通过厂商 Android LPAPI 直接发送，不需要微打、账号或网络。
 
@@ -13,7 +13,17 @@
   <img src="docs/settings.png" width="31%" alt="设置浓度、速度、纸张和偏移">
 </p>
 
-截图取自离线编辑器，资料均为示例。已验证安装包签名、编辑流程与数字样张识读；尚未在实体手机与 P1 上完成连接或走纸测试。
+截图取自离线编辑器，资料均为示例。已验证安装包签名、编辑流程与数字样张识读；本版实体打印与突然关机的根因待验证。
+
+## 导出维护日志
+
+进入 **打印设置 → 打印日志 → 导出完整日志 TXT**，在系统文件选择器里选一个位置保存。不必连接打印机或再次打印。也可在蓝牙面板点「查看打印日志」。
+
+- 1.0.1 起默认记录。覆盖安装后会保留原有标签和草稿，但不能补回之前的打印事件。可随时暂停、刷新或清空记录。应用内仅显示最近一段，导出包含当前保留的完整记录。
+- 文件包括带时区的毫秒时间、应用和 SDK 版本、系统 API 级别、蓝牙连接方式、固件与硬件版本（若有）、任务参数、单行最多黑点、传输进度、失败码和异常位置。未记录标签内容、蓝牙地址或设备名。不会自动上传。
+- 日志保存在应用私有目录，约 384 KiB 滚动保留。清空日志不会删除标签夹或已导出的文件。发送给维护者前可先用文本编辑器检查。
+
+**如果按打印后指示灯全灭，需要手动开机：** 不要反复重打。异常发热、鼓包、异味时停用并停止充电。无异常时按说明充满电、拔掉充电线，先用微打以正常浓度试一张小字。微打也关机就停止测试，联系售后；微打正常再断开微打，使用本应用「打印设置 → 轻量试印」一次。失败后保留日志，不要连续重试。仅凭断连无法判定是电池、设备保护还是固件或 SDK 问题。
 
 ## 打印第一张标签
 
@@ -28,7 +38,7 @@
 | 打印头 | 203 DPI，384 点 | 每毫米 8 点，48 × 30 mm 对应 384 × 240 点 |
 | 单张标签 | 48 × 30 mm | 宽 30–48 mm，高 20–60 mm，支持整数毫米自定义 |
 | 不干胶间隙 | 3.00 mm | 对照实际相邻标签间距，不计入标签高度 |
-| 浓度 / 速度 | 15 / 1 | 界面从 1 开始，LPAPI 使用 14 / 0 |
+| 浓度 / 速度 | 6 / 1 | 轻印模式下最高浓度 6；旧标签自动迁移。原生文字试印固定浓度 4、速度 1、1 张 |
 | 份数 | 1–20 张 | 多份印相同内容。「编号 +1」只调整当前草稿末尾数字，保留前导零 |
 
 ## 保存、重印和导出
@@ -57,7 +67,7 @@ bash scripts/build.sh
 
 构建脚本从[德佟 SDK 下载页](https://thanmore.net/#/sdk/detail?sdkID=16BC0F46-ACC4-4EBB-9340-47328936E779)对应地址获取 Android V2.2.20261021，核验 ZIP、JAR 两个 SHA-256。也可手动把同一版本的 `LPAPI-2026-10-21-R.jar` 放入 `app/libs/` 后离线构建。仓库不附带独立的厂商 SDK。
 
-首次运行在用户私有目录 `~/.local/share/pawprint-p1/` 创建独立签名材料。可通过 `PAW_KEY_DIR` 指定其他私有位置。请妥善备份，勿提交仓库。安装包输出到 `build/PawPrint-P1-v1.0.0.apk`，脚本自动检查对齐、签名及包中实际资源。
+首次运行在用户私有目录 `~/.local/share/pawprint-p1/` 创建独立签名材料。可通过 `PAW_KEY_DIR` 指定其他私有位置。请妥善备份，勿提交仓库。安装包输出到 `build/PawPrint-P1-v1.0.1.apk`，脚本自动检查对齐、签名及包中实际资源。
 
 ARM64 Linux 也可以在 `PATH` 放置本机可运行的 `aapt2`、`apksigner`、`zipalign`，并用 `ANDROID_JAR` 指定编译平台、`RESOURCE_JAR` 指定资源链接平台、`R8_JAR` 指定含 D8 的 Google R8 工具。当前本地构建使用 Android 35 API、Android 34 兼容资源表和 D8 8.7.18，目标 API 为 35。
 

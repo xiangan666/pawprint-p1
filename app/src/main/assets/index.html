@@ -78,6 +78,12 @@
       <p class="hint">仅纸面上的黑白内容会打印。选择样式不会改动资产资料。</p>
     </div>
     <div class="panel" id="settings" hidden>
+      <div class="tools">
+        <button id="probe"><svg><use href="#ic-print"/></svg>轻量试印</button>
+        <button id="logButton"><svg><use href="#ic-export"/></svg>打印日志</button>
+      </div>
+      <label class="row switch"><strong>轻印模式</strong><span>虚线边框 · 浓度 ≤ 6</span><input type="checkbox" id="light" checked></label>
+      <details id="lastJob" hidden><summary>上次打印回执</summary><pre id="receipt"></pre></details>
       <button class="row" id="paperSettings"><strong>标签尺寸</strong><span></span><svg><use href="#next"/></svg></button>
       <div class="row"><strong>不干胶间隙</strong><select id="gap100" aria-label="不干胶间隙"></select></div>
       <div class="range"><label for="density">打印浓度</label><output id="densityValue"></output><input id="density" type="range" min="1" max="15"></div>
@@ -100,8 +106,16 @@
       <p id="deviceHint" class="hint"></p>
       <div id="printers"></div>
       <button id="scan" class="primary">搜索附近的 P1</button>
+      <button class="log-link" id="deviceLog">查看打印日志</button>
       <div class="links" id="phoneSettings"><button data-action="bluetooth">蓝牙设置</button><button data-action="permissions">应用权限</button><button data-action="location">定位开关</button></div>
       <p class="hint">首次连接请允许附近设备权限。搜不到时，先断开微打，唤醒 P1，打开定位或在系统蓝牙中配对后重试。</p>
+    </div>
+    <div class="sheetBody" id="logPanel" hidden>
+      <label class="row switch"><strong>在本机记录详细日志</strong><input id="recordLog" type="checkbox" checked></label>
+      <p class="hint" id="logHelp">最多保留约 384 KB。记录时间、连接、参数和回执，不含资产资料、二维码或蓝牙地址。</p>
+      <pre id="logText" tabindex="0" aria-label="最近的维护日志"></pre>
+      <div class="links"><button id="clearLogs"><svg><use href="#trash"/></svg>清空记录</button><button id="refreshLogs"><svg><use href="#reset"/></svg>刷新</button></div>
+      <button class="primary" id="exportLogs"><svg><use href="#ic-export"/></svg>导出完整日志 TXT</button>
     </div>
     <div class="sheetBody" id="sizes" hidden>
       <p class="hint">量一张标签的宽和高，不含底纸与间隙。48 mm 是打印头的最大宽度。</p>

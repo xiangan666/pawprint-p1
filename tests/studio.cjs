@@ -42,12 +42,13 @@ async function test(browser) {
 
   // Decode the complete image, including borders and text, not an isolated QR matrix.
   let decoded=0;
+  const peaks=[];
   for (const [w,h] of [[48,30],[40,30],[40,25],[30,20],[48,40],[40,40],[30,60],[48,20]]) {
-    for (const template of ['cat','grid','bar','minimal']) {
-      const {error,raw}=await page.evaluate(({w,h,template})=>{
+    for (const template of ['cat','grid','bar','minimal']) for (const light of [false,true]) {
+      const {error,raw}=await page.evaluate(({w,h,template,light})=>{
         const c=document.createElement('canvas');
         const label=JSON.parse(PawAndroid.read()).label;
-        const info=PawLabel.render(c,label,{w,h,template});
+        const info=PawLabel.render(c,label,{w,h,template,light});
         const pixels=c.getContext('2d').getImageData(0,0,c.width,c.height).data;
         let mono='';
         for(let i=0;i<pixels.length;i+=4){
@@ -55,8 +56,13 @@ async function test(browser) {
           mono+=pixels[i]?'0':'1';
         }
         return {error:info.error,raw:mono};
-      },{w,h,template});
+      },{w,h,template,light});
       const W=w*8,H=h*8, key=`${template} ${w}×${h}`;
+      if (w===48 && h===30 && template==='cat') {
+        let max=0;
+        for(let y=0;y<H;y++) max=Math.max(max,raw.slice(y*W,(y+1)*W).split('1').length-1);
+        peaks.push(max);
+      }
       assert.equal(error,'',key+': '+error); assert.equal(raw.length,W*H);
       let text;
       if(template==='bar') {
@@ -72,6 +78,8 @@ async function test(browser) {
     }
   }
   console.log(`${decoded} full monochrome labels decoded with jsQR and ZXing: OK`);
+  console.log('Sample 48x30 peak black dots per row (original, light):',peaks);
+  assert.ok(peaks[1]<peaks[0]);
   await page.fill('#code','设备-研发-003');
   const rgba=await page.evaluate(()=>Array.from(document.querySelector('#label').getContext('2d').getImageData(0,0,384,240).data));
   assert.equal(jsQR(Uint8ClampedArray.from(rgba),384,240)?.data,'设备-研发-003');
@@ -102,7 +110,7 @@ async function test(browser) {
   await tap('#more'); await tap('#print');
   assert.equal(await page.isDisabled('#print'),true);
   const [job]=await calls('print');
-  assert.deepEqual([job.w,job.h,job.copies,job.speed,job.density,job.gap100],[40,30,2,1,15,300]);
+  assert.deepEqual([job.w,job.h,job.copies,job.speed,job.density,job.gap100,job.light],[40,30,2,1,6,300,true]);
   assert.equal(job.png,await snap());
   await notify({type:'state',status:'printing',name:'P1-DEMO'});
   await notify({type:'progress',copy:1});
@@ -114,6 +122,36 @@ async function test(browser) {
   assert.equal(await page.innerText('#toast'),'打印完成');
   await notify({type:'state',status:'offline',name:''});
   assert.equal(await page.innerText('#device'),'连接 P1');
+  await page.evaluate(()=>{
+    const db=JSON.parse(PawAndroid.read()); delete db.cfg.light; db.cfg.density=15;
+    db.saved=[{label:db.label,cfg:db.cfg}]; PawAndroid.save(JSON.stringify(db));
+  });
+  await page.reload();
+  const migrated=await page.evaluate(()=>JSON.parse(PawAndroid.read()));
+  assert.equal(migrated.cfg.density,6); assert.equal(migrated.saved[0].cfg.density,6);
+  assert.equal(migrated.label.name,'测试键盘');
+  await tap('[data-tab=settings]'); await tap('#light');
+  await page.locator('#density').fill('15');
+  await notify({type:'state',status:'ready',name:'P1-DEMO'});
+  await tap('#print'); await tap('#cancel'); assert.equal((await calls('print')).length,0);
+  await tap('#light'); assert.equal(await page.inputValue('#density'),'6');
+  await tap('#probe'); await tap('#cancel'); assert.equal((await calls('probe')).length,0);
+  await tap('#probe'); await tap('#yes');
+  assert.deepEqual(await calls('probe'),[{action:'probe',w:40,h:30}]);
+  assert.ok(await page.isDisabled('#print'));
+  await notify({type:'trace',text:'SDK 失败码：VolTooLow'});
+  await notify({type:'result',ok:false,message:'电压过低'});
+  assert.match(await page.innerText('#receipt'),/VolTooLow/);
+  await tap('#logButton');
+  await notify({type:'logs',enabled:true,text:'[模拟] SDK 失败码：VolTooLow'});
+  await tap('#exportLogs'); await tap('#recordLog');
+  assert.deepEqual(await calls('record'),[{action:'record',enabled:false}]);
+  assert.deepEqual(await calls('exportLogs'),[{action:'exportLogs'}]);
+  await tap('#clearLogs'); await tap('#cancel'); assert.equal((await calls('clearLogs')).length,0);
+  await tap('#clearLogs'); await tap('#yes'); assert.equal((await calls('clearLogs')).length,1);
+  await tap('#close');
+  assert.equal((await calls('probe')).length,1); assert.equal((await calls('print')).length,0);
+  console.log('v1.0.0 migration, gentle mode, native test, receipt and log commands: OK');
   assert.deepEqual(errors,[]);
   console.log('Simulated native events: connect, submit once, failure, success, disconnect: OK');
 }
