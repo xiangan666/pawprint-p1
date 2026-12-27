@@ -5,7 +5,7 @@
   const native = window.PawAndroid;
   const post = (action, extra={}) => native && native.post(JSON.stringify({action,...extra}));
   const sample = {name:'无线机械键盘',number:'ZC-2026-001',dept:'设计部',owner:'林小满',place:'A 座 302',title:'固定资产',code:''};
-  const defaults = {w:48,h:30,template:'cat',light:true,density:6,speed:1,gap100:300,shiftDots:0,contentScale:1,offsetX:0,offsetY:0};
+  const defaults = {w:48,h:30,template:'cat',light:true,density:6,speed:1,gap100:300,shiftDots:0,contentScale:1,offsetX:0,offsetY:0,templateTitles:{}};
   const templates = {cat:'猫咪工牌',grid:'经典表格',bar:'条码档案',minimal:'简约大字'};
   const presets = [[48,30],[40,30],[40,25],[30,20],[48,40],[40,40]];
   const keys = Object.keys(sample);
@@ -24,7 +24,7 @@
     try { return JSON.parse(native?native.read():localStorage.getItem(studioKey))||{}; }
     catch (_) { return {}; }
   }
-  function config(c={}) {
+  function config(c={}, legacyTitle='固定资产') {
     // v1.0.0 had no light flag and defaulted to maximum density, including on saved labels.
     const light=c.light!==false;
     return {
@@ -33,16 +33,18 @@
       light,density:Math.min(range(c.density,1,15,6),light?6:15),speed:range(c.speed,1,5,1),
       gap100:range(c.gap100,0,1000,300),shiftDots:range(c.shiftDots,-24,24,0),
       contentScale:range(c.contentScale,65,135,100)/100,
-      offsetX:range(c.offsetX,-12,12,0),offsetY:range(c.offsetY,-12,12,0)
+      offsetX:Number.isFinite(Number(c.offsetX))?Number(c.offsetX):0,
+      offsetY:Number.isFinite(Number(c.offsetY))?Number(c.offsetY):0,
+      templateTitles:Object.fromEntries(Object.keys(templates).map(k=>[k,String(c.templateTitles?.[k]??legacyTitle).slice(0,24)]))
     };
   }
   function clean(item) {
     return Object.fromEntries(keys.map(k=>[k,String(item[k]??'').slice(0,$(k).maxLength)]));
   }
   const initial = read();
-  let label = clean(initial.label||sample), cfg = config(initial.cfg||{});
+  let label = clean(initial.label||sample), cfg = config(initial.cfg||{},initial.label?.title||sample.title);
   let saved = (Array.isArray(initial.saved)?initial.saved:[]).filter(e=>e && e.label && e.cfg).slice(0,100)
-    .map(e=>({label:clean(e.label),cfg:config(e.cfg)}));
+    .map(e=>({label:clean(e.label),cfg:config(e.cfg,e.label.title||sample.title)}));
   function store() {
     try {
       const raw=JSON.stringify({label,cfg,saved});
@@ -96,7 +98,7 @@
   document.addEventListener('keydown',e=>{ if (e.key==='Escape') window.pawBack(); });
 
   function paint() {
-    try { report=window.PawLabel.render($('label'),label,cfg); }
+    try { report=window.PawLabel.render($('label'),{...label,title:cfg.templateTitles[cfg.template]||label.title},cfg); }
     catch (_) { report={error:'标签生成失败，请检查输入内容'}; }
     $('paper').classList.toggle('tall',cfg.h>cfg.w*.82);
     const size=`${cfg.w} × ${cfg.h} mm`;
@@ -154,14 +156,14 @@
   const templateButtons=Object.entries(templates).map(([id,title])=>{
     const button=make('button',''); button.dataset.template=id;
     button.append(make('canvas',''),make('span','',title));
-    button.onclick=()=>{ cfg.template=id; paint(); store(); };
+      button.onclick=()=>{ cfg.template=id; label.title=cfg.templateTitles[id]||label.title; $('title').value=label.title; paint(); store(); };
     $('templates').append(button); return button;
   });
   function thumbnails() {
     for (const btn of templateButtons) {
       const template=btn.dataset.template;
       btn.setAttribute('aria-pressed',cfg.template===template);
-      window.PawLabel.render(btn.querySelector('canvas'),label,{...cfg,template});
+       window.PawLabel.render(btn.querySelector('canvas'),{...label,title:cfg.templateTitles[template]||label.title},{...cfg,template});
     }
   }
   for (let gap=0;gap<=1000;gap+=50) $('gap100').add(new Option(`${(gap/100).toFixed(2)} mm`,String(gap)));
@@ -176,22 +178,25 @@
     $('densityValue').textContent=cfg.density+(cfg.density===15?' · 最浓':cfg.density===1?' · 最淡':'');
     $('speedValue').textContent=cfg.speed+(cfg.speed===1?' · 最慢':cfg.speed===5?' · 最快':'');
     $('shiftDotsValue').textContent=cfg.shiftDots?`${cfg.shiftDots>0?'+':''}${cfg.shiftDots/8} mm`:'居中';
-    $('contentScaleValue').textContent=`${Math.round(cfg.contentScale*100)}%`;
-    $('offsetXValue').textContent=cfg.offsetX?`${cfg.offsetX>0?'+':''}${cfg.offsetX} mm`:'居中';
-    $('offsetYValue').textContent=cfg.offsetY?`${cfg.offsetY>0?'+':''}${cfg.offsetY} mm`:'居中';
   }
   for (const k of ['density','speed','shiftDots','gap100']) {
     $(k).oninput=()=>{ cfg[k]=Number($(k).value); settings(); store(); };
   }
-  $('contentScale').oninput=()=>{cfg.contentScale=Number($('contentScale').value)/100;settings();paint();store()};
-  for (const k of ['offsetX','offsetY']) $(k).oninput=()=>{cfg[k]=Number($(k).value);settings();paint();store()};
+  $('contentScale').onchange=()=>{const value=Number($('contentScale').value);if(!Number.isFinite(value)||value<65||value>135){$('contentScale').value=String(Math.round(cfg.contentScale*100));return toast('整体缩放范围为 65%–135%')}cfg.contentScale=value/100;settings();paint();store()};
+  for (const k of ['offsetX','offsetY']) $(k).onchange=()=>{
+    const value=Number($(k).value);
+    if (!Number.isFinite(value)) {$(k).value=String(cfg[k]);return toast('请输入有效数字')}
+    cfg[k]=value;settings();paint();store();
+  };
+  $('title').oninput=()=>{label.title=$('title').value;cfg.templateTitles[cfg.template]=label.title;paint();store()};
+  $('title').onfocus=()=>{$('title').placeholder=`${templates[cfg.template]}标题`};
   $('light').onchange=()=>{
     cfg.light=$('light').checked;
     if (cfg.light) cfg.density=Math.min(6,cfg.density);
     settings(); paint(); store();
   };
   $('resetSettings').onclick=()=>{
-    cfg={...defaults}; settings(); paint(); store(); toast('已还原全部打印参数');
+    cfg={...defaults,templateTitles:{...cfg.templateTitles}}; settings(); paint(); store(); toast('已还原全部打印参数');
   };
   function showTrace(text) {
     $('receipt').textContent=text||'';

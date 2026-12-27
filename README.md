@@ -3,7 +3,7 @@
 [![编辑器与标签测试](https://github.com/xiangan666/pawprint-p1/actions/workflows/ci.yml/badge.svg)](https://github.com/xiangan666/pawprint-p1/actions/workflows/ci.yml)
 [![Android 8.0+](https://img.shields.io/badge/Android-8.0%2B-388675)](https://github.com/xiangan666/pawprint-p1/releases/latest)
 
-**[下载 Android 安装包](https://github.com/xiangan666/pawprint-p1/releases/download/v1.0.2/PawPrint-P1-v1.0.2.apk)** · [版本与校验文件](https://github.com/xiangan666/pawprint-p1/releases/tag/v1.0.2)
+**[下载 Android 安装包](https://github.com/xiangan666/pawprint-p1/releases/download/v1.0.3/PawPrint-P1-v1.0.3.apk)** · [版本与校验文件](https://github.com/xiangan666/pawprint-p1/releases/tag/v1.0.3)
 
 给德佟印立方 P1 用的离线资产标签编辑器。小橘猫负责看着出纸，你负责填好资产编号。连接后点一次「一键打印」，通过厂商 Android LPAPI 直接发送，不需要微打、账号或网络。
 
@@ -31,7 +31,7 @@
 2. 量一张标签的**实际宽和高**，不含底纸和相邻标签间隙。点预览左上角选尺寸。48 mm 是最大打印宽度，默认 48 × 30 mm 是可改的示例，不代表机器自动识别了纸张。
 3. 填入资产名称、编号，选填部门、保管人、位置。点「标签样式」换版式。二维码默认编码资产编号，也可自填文字或链接；Code 128 编码的是编号本身。
 4. 点右上角「连接 P1」，允许蓝牙相关权限，选择自己那台 P1。连接本身不会出纸。看到「已连接」后保留 **1 张**，再点「一键打印」。
-5. 先扫码核对编号和纸张边界，再加印。若位置偏了，在「打印设置」调内容左右或上下位置；若文字太小，调整体缩放。纸张实际尺寸不变。需要重新开始时点「还原全部参数」。
+5. 先扫码核对编号和纸张边界，再加印。若位置偏了，在「打印设置」输入内容左右或上下位置；若文字太小，调整体缩放。纸张实际尺寸不变。需要重新开始时点「还原全部参数」。模板标题在编辑页修改，各模板分别保存。
 
 | 项目 | 出厂示例 / 应用默认值 | 注意事项 |
 |---|---|---|
@@ -67,7 +67,7 @@ bash scripts/build.sh
 
 构建脚本从[德佟 SDK 下载页](https://thanmore.net/#/sdk/detail?sdkID=16BC0F46-ACC4-4EBB-9340-47328936E779)对应地址获取 Android V2.2.20261021，核验 ZIP、JAR 两个 SHA-256。也可手动把同一版本的 `LPAPI-2026-10-21-R.jar` 放入 `app/libs/` 后离线构建。仓库不附带独立的厂商 SDK。
 
-首次运行在用户私有目录 `~/.local/share/pawprint-p1/` 创建独立签名材料。可通过 `PAW_KEY_DIR` 指定其他私有位置。请妥善备份，勿提交仓库。安装包输出到 `build/PawPrint-P1-v1.0.2.apk`，脚本自动检查对齐、签名及包中实际资源。
+首次运行在用户私有目录 `~/.local/share/pawprint-p1/` 创建独立签名材料。可通过 `PAW_KEY_DIR` 指定其他私有位置。请妥善备份，勿提交仓库。安装包输出到 `build/PawPrint-P1-v1.0.3.apk`，脚本自动检查对齐、签名及包中实际资源。
 
 ARM64 Linux 也可以在 `PATH` 放置本机可运行的 `aapt2`、`apksigner`、`zipalign`，并用 `ANDROID_JAR` 指定编译平台、`RESOURCE_JAR` 指定资源链接平台、`R8_JAR` 指定含 D8 的 Google R8 工具。当前本地构建使用 Android 35 API、Android 34 兼容资源表和 D8 8.7.18，目标 API 为 35。
 

@@ -67,7 +67,7 @@
         <label>使用部门<input id="dept" maxlength="24" placeholder="选填" autocomplete="off"></label>
         <label>保管人<input id="owner" maxlength="20" placeholder="选填" autocomplete="off"></label>
         <label>存放位置<input id="place" maxlength="32" placeholder="选填" autocomplete="off"></label>
-        <label>标签标题<input id="title" maxlength="24" placeholder="固定资产" autocomplete="off"></label>
+        <label>模板标题<input id="title" maxlength="24" placeholder="固定资产" autocomplete="off"></label>
         <label class="wide" id="qrField">二维码内容 <small>留空时使用资产编号</small><input id="code" maxlength="160" placeholder="可填资产详情网址或自定义文字" autocomplete="off" spellcheck="false"></label>
         <p class="wide hint" id="barNote" hidden>条形码使用资产编号，请填写英文、数字或英文符号。</p>
       </div>
@@ -89,10 +89,9 @@
       <div class="range"><label for="density">打印浓度</label><output id="densityValue"></output><input id="density" type="range" min="1" max="15"></div>
       <div class="range"><label for="speed">打印速度</label><output id="speedValue"></output><input id="speed" type="range" min="1" max="5"></div>
       <div class="range"><label for="shiftDots">左右微调</label><output id="shiftDotsValue"></output><input id="shiftDots" type="range" min="-24" max="24" step="2"></div>
-      <div class="range"><label for="contentScale">整体缩放</label><output id="contentScaleValue"></output><input id="contentScale" type="range" min="65" max="135" step="1" value="100"></div>
-      <div class="range"><label for="offsetX">内容左右位置</label><output id="offsetXValue"></output><input id="offsetX" type="range" min="-12" max="12" step="1" value="0"></div>
-      <div class="range"><label for="offsetY">内容上下位置</label><output id="offsetYValue"></output><input id="offsetY" type="range" min="-12" max="12" step="1" value="0"></div>
-      <p class="hint">德佟 P1 · 203 DPI · 最大 384 点。整体缩放和上下左右位置只改变内容，纸张尺寸保持不变；偏移或放大过多可能裁切标签。</p>
+      <div class="fields"><label>整体缩放 · %<input id="contentScale" type="number" inputmode="decimal" min="65" max="135" step="any" value="100"></label></div>
+      <div class="fields"><label>内容左右位置 · mm<input id="offsetX" type="number" inputmode="decimal" step="any" value="0"></label><label>内容上下位置 · mm<input id="offsetY" type="number" inputmode="decimal" step="any" value="0"></label></div>
+      <p class="hint">标题按模板分别保存，可逐个修改。位置输入支持正负小数且不设范围；画布以外的内容会自然裁切。整体缩放支持 65%–135%。</p>
       <div class="links"><button id="resetSettings"><svg><use href="#reset"/></svg>还原全部参数</button><button id="export"><svg><use href="#ic-export"/></svg>导出 PNG</button></div>
     </div>
   </section>

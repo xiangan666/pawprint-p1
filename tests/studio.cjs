@@ -30,6 +30,15 @@ async function test(browser) {
   await tap('[data-tab=styles]');
   assert.equal(await page.locator('.panel:visible').count(),1);
   assert.equal(await page.locator('#templates button:visible').count(),4);
+  await tap('[data-tab=edit]');
+  await page.fill('#title','资产铭牌');
+  await tap('[data-tab=styles]'); await page.locator('[data-template=grid]').click();
+  await tap('[data-tab=edit]');
+  assert.equal(await page.inputValue('#title'),'固定资产');
+  await page.fill('#title','网络设备');
+  await tap('[data-tab=styles]'); await page.locator('[data-template=cat]').click();
+  await tap('[data-tab=edit]');
+  assert.equal(await page.inputValue('#title'),'资产铭牌');
   await screen('templates');
   await tap('[data-tab=settings]'); await screen('settings'); await tap('[data-tab=edit]');
   for (const [width,height] of [[320,640],[360,720],[393,852],[428,870],[850,460],[1152,780]]) {
@@ -104,11 +113,11 @@ async function test(browser) {
   assert.ok(margins[0]>0&&margins[1]<383&&margins[2]>0&&margins[3]<239);
   await tap('[data-tab=settings]');
   await page.locator('#contentScale').fill('120');
-  await page.locator('#offsetX').fill('4');
-  await page.locator('#offsetY').fill('-3');
+  await page.locator('#offsetX').fill('123456.75');
+  await page.locator('#offsetY').fill('-98765.25');
   assert.equal(await page.inputValue('#contentScale'),'120');
-  assert.equal(await page.inputValue('#offsetX'),'4');
-  assert.equal(await page.inputValue('#offsetY'),'-3');
+  assert.equal(await page.inputValue('#offsetX'),'123456.75');
+  assert.equal(await page.inputValue('#offsetY'),'-98765.25');
   await tap('#resetSettings');
   assert.equal(await page.inputValue('#contentScale'),'100');
   assert.equal(await page.inputValue('#offsetX'),'0');

@@ -107,7 +107,7 @@
       });
     }
     if (T!=='minimal') {
-      if (cfg.light) c.setLineDash([4,8]);
+      if (cfg.light) ink.setLineDash([4,8]);
       ink.lineWidth=round(2.7*S); path(ink,m-3,m-3,inner+6,H-2*m+6,T==='cat'?14*S:4); ink.stroke();
       ink.setLineDash([]);
     }
@@ -115,8 +115,8 @@
     if (T==='cat') {
       const y=m+round(22*S), border=y+round(22*S);
       const icon=round(33*S), pawSize=round(25*S);
-      cat(c,x+1,y-icon*.44,icon);
-      paw(c,right-pawSize,y-pawSize*.61,pawSize);
+      cat(ink,x+1,y-icon*.44,icon);
+      paw(ink,right-pawSize,y-pawSize*.61,pawSize);
       text(heading,W/2,y,width-2*icon-8,27*S,700,'center');
       line(m+6,border,W-m-6,border,[6,4]);
       const room=H-border-m-4, side=Math.floor(Math.min(room*.92,width*.432));

@@ -5,7 +5,7 @@ import sys
 
 root = Path(__file__).resolve().parents[1]
 assets = root / 'app/src/main/assets'
-apk = Path(sys.argv[1]) if len(sys.argv) > 1 else root / 'build/PawPrint-P1-v1.0.2.apk'
+apk = Path(sys.argv[1]) if len(sys.argv) > 1 else root / 'build/PawPrint-P1-v1.0.3.apk'
 with ZipFile(apk) as z:
     assert z.testzip() is None
     names = set(z.namelist())
