@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 119" fill="none" stroke="#674337" stroke-linejoin="round" stroke-linecap="round">
+  <defs>
+    <linearGradient id="shell" x2="0" y2="1"><stop stop-color="#ffd3cd"/><stop offset="1" stop-color="#ff9e9c"/></linearGradient>
+    <linearGradient id="fur" x2="0" y2="1"><stop stop-color="#fffaf0"/><stop offset="1" stop-color="#ffedcf"/></linearGradient>
+    <clipPath id="face"><path d="M121 49Q116 33 124 10Q127 3 136 8L157 21Q178 16 201 21L224 8Q232 4 235 14Q242 33 237 47C256 81 213 87 180 86C134 88 106 77 121 49Z"/></clipPath>
+    <path id="foot" d="M0 0C-12 0 -16 6 -15 13Q-15 22 -5 21Q0 24 6 21Q16 22 15 12C15 4 8 0 0 0Z"/>
+  </defs>
+  <g stroke-width="3.4">
+    <!-- A curl of ginger tail and the back edge of the little printer. -->
+    <path d="M224 73C251 51 266 81 273 55C276 43 295 46 294 60C290 92 251 82 235 91" fill="#ffc182"/>
+    <path d="M267 65q7 1 9 9M276 55q8 -1 16 5" stroke="#e6955c" stroke-width="5"/>
+    <path d="M105 77Q117 44 177 47Q240 45 254 78" fill="#ffeaca"/>
+    <path d="M121 49Q116 33 124 10Q127 3 136 8L157 21Q178 16 201 21L224 8Q232 4 235 14Q242 33 237 47C256 81 213 87 180 86C134 88 106 77 121 49Z" fill="url(#fur)"/>
+    <g clip-path="url(#face)" stroke="none">
+      <path d="M111 42Q151 51 164 17L120 -4Z" fill="#ffbc7c"/>
+      <path d="M187 11Q199 34 208 36C217 42 233 44 244 36L239 -2Z" fill="#ffc68b"/>
+      <path d="M166 18Q171 42 175 18M180 17Q186 37 189 19" fill="#ffc083"/>
+    </g>
+    <path d="M121 49Q116 33 124 10Q127 3 136 8L157 21Q178 16 201 21L224 8Q232 4 235 14Q242 33 237 47"/>
+    <path d="M130 31L132 16L145 26Q136 27 130 31M215 26L228 16L230 32Q224 28 215 26" stroke="none" fill="#fc9390"/>
+    <path d="M126 52l-16 -3M126 59l-15 3M232 52l16 -4M232 59l16 3" stroke-width="2.6"/>
+    <g stroke="none">
+      <ellipse cx="144" cy="57" rx="10" ry="5.6" fill="#ffacaa"/>
+      <ellipse cx="215" cy="57" rx="10" ry="5.6" fill="#ffacaa"/>
+      <ellipse cx="155" cy="47" rx="4.4" ry="5.8" fill="#553732"/>
+      <ellipse cx="204" cy="47" rx="4.4" ry="5.8" fill="#553732"/>
+      <circle cx="154" cy="45" r="1.5" fill="white"/><circle cx="203" cy="45" r="1.5" fill="white"/>
+      <path d="M176 49Q180 47 184 49Q180 55 176 49" fill="#865243"/>
+    </g>
+    <path d="M174 55Q180 71 186 55" fill="#ff9194" stroke-width="2.3"/>
+    <path d="M170 53Q174 59 180 52Q185 59 190 53" stroke-width="2.5" fill="#fff1dc"/>
+    <path d="M139 59l2 -4m3 4l2 -4m64 4l2 -4m3 4l2 -4" stroke="#fff5da" stroke-width="1.6"/>
+    <!-- Flower pin -->
+    <g transform="translate(218 29) rotate(12)" stroke-width="2.5">
+      <path d="M0 -8C6 -19 16 -11 10 -4C21 -1 15 11 7 7C6 18 -6 16 -6 7C-17 13 -21 0 -11 -3C-18 -12 -5 -18 0 -8Z" fill="#ff91a0"/>
+      <circle r="4.7" fill="#ffe483"/>
+    </g>
+    <path d="M29 72H331Q351 72 351 90V99Q351 115 336 115H24Q9 115 9 99V90Q9 72 29 72Z" fill="#f28483"/>
+    <rect x="9" y="70" width="342" height="39" rx="16" fill="url(#shell)"/>
+    <path d="M17 84Q20 76 29 76H89M270 76H329Q337 76 339 82" stroke="#fff1e6" stroke-width="4.5"/>
+    <path d="M25 91h14m-14 5h14" stroke="#bd6967" stroke-width="2.2"/>
+    <rect x="318" y="85" width="19" height="11" rx="5.5" fill="#affecc" stroke-width="2.4"/>
+    <rect x="40" y="96" width="280" height="12" rx="6" fill="#754845" stroke-width="2.6"/>
+    <g fill="url(#fur)" stroke-width="3.1">
+      <use href="#foot" x="125" y="61"/><use href="#foot" x="234" y="61"/>
+      <path d="M120 81q-2 -4 0 -6m9 6q-2 -4 0 -6m100 6q-2 -4 0 -6m9 6q-2 -4 0 -6" stroke-width="2.1"/>
+    </g>
+    <path d="M169 81C169 75 177 75 180 80C184 74 192 76 191 82Q190 87 180 92Q169 87 169 81Z" fill="#fff7e8" stroke="#bc5c5e" stroke-width="1.8"/>
+    <path d="M87 53Q94 52 96 43Q98 52 105 53Q98 55 96 64Q94 55 87 53Z" fill="#ffdf74" stroke="#99643f" stroke-width="2.2"/>
+    <path d="M258 26C259 20 267 19 268 24C276 19 280 26 274 31L263 37Q257 32 258 26Z" fill="#ff93a0" stroke="#af555a" stroke-width="2.3"/>
+  </g>
+</svg>

@@ -1,0 +1,11 @@
+name: 使用问题
+description: 咨询安装、配对或设置。
+labels: [使用问题]
+body:
+  - type: textarea
+    id: question
+    attributes:
+      label: 操作环境和遇到的困难
+      description: 请遮盖设备标识和资产资料。
+    validations:
+      required: true

@@ -1,0 +1,19 @@
+name: 编辑器与标签测试
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: 配置中文字体
+        run: sudo apt-get update -qq && sudo apt-get install -y fonts-noto-cjk
+      - name: 校验原生参数、编辑器和标签识读
+        run: bash scripts/test.sh

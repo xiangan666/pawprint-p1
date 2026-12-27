@@ -1,0 +1,17 @@
+name: 反馈问题
+description: 编辑、连接、安装或出纸异常，请先遮盖真实资料。
+labels: [缺陷]
+body:
+  - type: input
+    id: environment
+    attributes:
+      label: Android 版本、应用版本与纸张尺寸
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤、期望与实际情况
+      description: 请勿提供真实编号、联系人、二维码、蓝牙名称或地址。
+    validations:
+      required: true

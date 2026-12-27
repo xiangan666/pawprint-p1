@@ -1,0 +1,11 @@
+name: 功能建议
+description: 新的排版、纸张尺寸或编辑方式。
+labels: [功能建议]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: 希望解决的问题和需要的效果
+      description: 纸张请注明毫米尺寸，示例请使用虚构数据。
+    validations:
+      required: true

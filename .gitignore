@@ -1,0 +1,17 @@
+/.tools/
+/.gradle/
+/.idea/
+**/build/
+**/libs/*.jar
+local.properties
+node_modules/
+*.apk
+*.idsig
+*.keystore
+*.p12
+*.jks
+*.pem
+*.key
+*.pass
+.env*
+.DS_Store
