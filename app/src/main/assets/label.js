@@ -59,7 +59,12 @@
   function render(canvas, label, cfg) {
     const W=canvas.width=cfg.w*8, H=canvas.height=cfg.h*8;
     const c=canvas.getContext('2d',{willReadFrequently:true});
-    c.fillStyle='white'; c.fillRect(0,0,W,H); c.fillStyle='black'; c.strokeStyle='black';
+    const layer=document.createElement('canvas'); layer.width=W; layer.height=H;
+    const ink=layer.getContext('2d',{willReadFrequently:true});
+    ink.fillStyle='black'; ink.strokeStyle='black';
+    const scale=Math.max(.65,Math.min(1.35,Number(cfg.contentScale||1)));
+    const dx=Number(cfg.offsetX||0)*8, dy=Number(cfg.offsetY||0)*8;
+    c.fillStyle='white'; c.fillRect(0,0,W,H);
     const warnings=new Set();
     const data = Object.fromEntries(Object.entries(label).map(([k,v])=>[k,String(v).trim()]));
     const {name,number,dept,owner,place,code,title}=data;
@@ -73,22 +78,22 @@
     function line(x1,y1,x2,y2,dash=[]) {
       // Break only decorative horizontal rules, never barcode/QR modules.
       if (cfg.light && y1===y2 && Math.abs(x2-x1)>W/3) dash=[3,6];
-      c.setLineDash(dash); c.lineWidth=2; c.beginPath(); c.moveTo(round(x1),round(y1));
-      c.lineTo(round(x2),round(y2)); c.stroke(); c.setLineDash([]);
+      ink.setLineDash(dash); ink.lineWidth=2; ink.beginPath(); ink.moveTo(round(x1),round(y1));
+      ink.lineTo(round(x2),round(y2)); ink.stroke(); ink.setLineDash([]);
     }
     function text(str,x,cy,w,px,bold=500,align='left',face=sans) {
       if (!str || w<1) return;
       let size=Math.max(10,Math.floor(px));
-      const font=()=>{c.font=`${bold} ${size}px ${face}`;}; font();
-      while (size>11 && c.measureText(str).width>w) { size--; font(); }
-      const ratio=w/Math.max(1,c.measureText(str).width);
+      const font=()=>{ink.font=`${bold} ${size}px ${face}`;}; font();
+      while (size>11 && ink.measureText(str).width>w) { size--; font(); }
+      const ratio=w/Math.max(1,ink.measureText(str).width);
       if (ratio<.78) errors.push('文字太长，请精简内容或选择更大的标签');
       else if (size<13 || ratio<.92) warnings.add('小字较细，建议先试印一张');
-      c.textBaseline='middle'; c.textAlign=align;
-      c.fillText(str,round(x),round(cy+size*.035),Math.floor(w));
+      ink.textBaseline='middle'; ink.textAlign=align;
+      ink.fillText(str,round(x),round(cy+size*.035),Math.floor(w));
     }
     function qrAt(x,y,side) {
-      try { qr(c,code||number||'P1',x,y,side); }
+      try { qr(ink,code||number||'P1',x,y,side); }
       catch (e) { errors.push(e.message||'二维码内容过长'); text('×',x+side/2,y+side/2,side,32,700,'center'); }
     }
     function details(x,top,w,h) {
@@ -103,8 +108,8 @@
     }
     if (T!=='minimal') {
       if (cfg.light) c.setLineDash([4,8]);
-      c.lineWidth=round(2.7*S); path(c,m-3,m-3,inner+6,H-2*m+6,T==='cat'?14*S:4); c.stroke();
-      c.setLineDash([]);
+      ink.lineWidth=round(2.7*S); path(ink,m-3,m-3,inner+6,H-2*m+6,T==='cat'?14*S:4); ink.stroke();
+      ink.setLineDash([]);
     }
     const x=m+round(12*S), right=W-x, width=W-2*x;
     if (T==='cat') {
@@ -150,7 +155,7 @@
       text(name||placeholder,W/2,m+h*.30,width,Math.min(35*S,h*.18),900,'center');
       text(rows.map(r=>r[1]).join('  /  '),W/2,m+h*.46,width,19*S,500,'center');
       try {
-        const unit=barcode(c,number||'P1',m+2,m+h*.56,inner-4,round(h*.26));
+        const unit=barcode(ink,number||'P1',m+2,m+h*.56,inner-4,round(h*.26));
         if (unit<2) warnings.add('条码仅 1 点宽，建议缩短编号或用二维码');
       } catch (e) { errors.push(e.message||'请检查条形码编号'); }
       text(number||'—',W/2,m+h*.91,width,24*S,700,'center',mono);
@@ -166,9 +171,24 @@
       qrAt(W-m-side+4,m+h*.72-side/2,side);
     }
     // Threshold once, so no grayscale conversion can change a barcode or thin stroke later.
+    c.save(); c.translate(W/2+dx,H/2+dy); c.scale(scale,scale); c.translate(-W/2,-H/2);
+    c.drawImage(layer,0,0); c.restore();
     const pixels=c.getImageData(0,0,W,H), p=pixels.data;
     for (let i=0;i<p.length;i+=4) p[i]=p[i+1]=p[i+2]=p[i]<166?0:255;
     c.putImageData(pixels,0,0);
+    if (cfg.light) {
+      const clean=c.getImageData(0,0,W,H), px=clean.data;
+      for (let y=0;y<H;y++) {
+        let run=0;
+        for (let x=0;x<W;x++) {
+          const i=(y*W+x)*4;
+          if (px[i]===0) run++;
+          else { if (run>W*.55) px.fill(255,(y*W+x-run)*4,(y*W+x)*4); run=0; }
+        }
+        if (run>W*.55) px.fill(255,(y*W+W-run)*4,(y*W+W)*4);
+      }
+      c.putImageData(clean,0,0);
+    }
     return {error:errors[0]||'',warning:[...warnings][0]||''};
   }
   window.PawLabel={render};

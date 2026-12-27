@@ -5,7 +5,7 @@
   const native = window.PawAndroid;
   const post = (action, extra={}) => native && native.post(JSON.stringify({action,...extra}));
   const sample = {name:'无线机械键盘',number:'ZC-2026-001',dept:'设计部',owner:'林小满',place:'A 座 302',title:'固定资产',code:''};
-  const defaults = {w:48,h:30,template:'cat',light:true,density:6,speed:1,gap100:300,shiftDots:0};
+  const defaults = {w:48,h:30,template:'cat',light:true,density:6,speed:1,gap100:300,shiftDots:0,contentScale:1,offsetX:0,offsetY:0};
   const templates = {cat:'猫咪工牌',grid:'经典表格',bar:'条码档案',minimal:'简约大字'};
   const presets = [[48,30],[40,30],[40,25],[30,20],[48,40],[40,40]];
   const keys = Object.keys(sample);
@@ -31,7 +31,9 @@
       w:range(c.w,30,48,48),h:range(c.h,20,60,30),
       template:Object.keys(templates).includes(c.template)?c.template:'cat',
       light,density:Math.min(range(c.density,1,15,6),light?6:15),speed:range(c.speed,1,5,1),
-      gap100:range(c.gap100,0,1000,300),shiftDots:range(c.shiftDots,-24,24,0)
+      gap100:range(c.gap100,0,1000,300),shiftDots:range(c.shiftDots,-24,24,0),
+      contentScale:range(c.contentScale,65,135,100)/100,
+      offsetX:range(c.offsetX,-12,12,0),offsetY:range(c.offsetY,-12,12,0)
     };
   }
   function clean(item) {
@@ -167,21 +169,29 @@
     $('light').checked=cfg.light;
     $('density').max=cfg.light?'6':'15';
     for (const k of ['density','speed','shiftDots','gap100']) $(k).value=String(cfg[k]);
+    $('contentScale').value=String(Math.round(cfg.contentScale*100));
+    $('offsetX').value=String(cfg.offsetX);
+    $('offsetY').value=String(cfg.offsetY);
     for (const s of all('.range input')) s.style.setProperty('--pct',`${100*(s.value-s.min)/(s.max-s.min)}%`);
     $('densityValue').textContent=cfg.density+(cfg.density===15?' · 最浓':cfg.density===1?' · 最淡':'');
     $('speedValue').textContent=cfg.speed+(cfg.speed===1?' · 最慢':cfg.speed===5?' · 最快':'');
     $('shiftDotsValue').textContent=cfg.shiftDots?`${cfg.shiftDots>0?'+':''}${cfg.shiftDots/8} mm`:'居中';
+    $('contentScaleValue').textContent=`${Math.round(cfg.contentScale*100)}%`;
+    $('offsetXValue').textContent=cfg.offsetX?`${cfg.offsetX>0?'+':''}${cfg.offsetX} mm`:'居中';
+    $('offsetYValue').textContent=cfg.offsetY?`${cfg.offsetY>0?'+':''}${cfg.offsetY} mm`:'居中';
   }
   for (const k of ['density','speed','shiftDots','gap100']) {
     $(k).oninput=()=>{ cfg[k]=Number($(k).value); settings(); store(); };
   }
+  $('contentScale').oninput=()=>{cfg.contentScale=Number($('contentScale').value)/100;settings();paint();store()};
+  for (const k of ['offsetX','offsetY']) $(k).oninput=()=>{cfg[k]=Number($(k).value);settings();paint();store()};
   $('light').onchange=()=>{
     cfg.light=$('light').checked;
     if (cfg.light) cfg.density=Math.min(6,cfg.density);
     settings(); paint(); store();
   };
   $('resetSettings').onclick=()=>{
-    cfg={...defaults,w:cfg.w,h:cfg.h,template:cfg.template}; settings(); paint(); store(); toast('已恢复轻印模式与 P1 参数');
+    cfg={...defaults}; settings(); paint(); store(); toast('已还原全部打印参数');
   };
   function showTrace(text) {
     $('receipt').textContent=text||'';

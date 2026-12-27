@@ -89,8 +89,11 @@
       <div class="range"><label for="density">打印浓度</label><output id="densityValue"></output><input id="density" type="range" min="1" max="15"></div>
       <div class="range"><label for="speed">打印速度</label><output id="speedValue"></output><input id="speed" type="range" min="1" max="5"></div>
       <div class="range"><label for="shiftDots">左右微调</label><output id="shiftDotsValue"></output><input id="shiftDots" type="range" min="-24" max="24" step="2"></div>
-      <p class="hint">德佟 P1 · 203 DPI · 最大 384 点。纸张默认居中，偏移为负向左、正向右。偏移过多可能裁切标签。</p>
-      <div class="links"><button id="resetSettings"><svg><use href="#reset"/></svg>恢复打印参数</button><button id="export"><svg><use href="#ic-export"/></svg>导出 PNG</button></div>
+      <div class="range"><label for="contentScale">整体缩放</label><output id="contentScaleValue"></output><input id="contentScale" type="range" min="65" max="135" step="1" value="100"></div>
+      <div class="range"><label for="offsetX">内容左右位置</label><output id="offsetXValue"></output><input id="offsetX" type="range" min="-12" max="12" step="1" value="0"></div>
+      <div class="range"><label for="offsetY">内容上下位置</label><output id="offsetYValue"></output><input id="offsetY" type="range" min="-12" max="12" step="1" value="0"></div>
+      <p class="hint">德佟 P1 · 203 DPI · 最大 384 点。整体缩放和上下左右位置只改变内容，纸张尺寸保持不变；偏移或放大过多可能裁切标签。</p>
+      <div class="links"><button id="resetSettings"><svg><use href="#reset"/></svg>还原全部参数</button><button id="export"><svg><use href="#ic-export"/></svg>导出 PNG</button></div>
     </div>
   </section>
 </main>

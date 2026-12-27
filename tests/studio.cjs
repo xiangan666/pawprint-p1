@@ -48,7 +48,7 @@ async function test(browser) {
       const {error,raw}=await page.evaluate(({w,h,template,light})=>{
         const c=document.createElement('canvas');
         const label=JSON.parse(PawAndroid.read()).label;
-        const info=PawLabel.render(c,label,{w,h,template,light});
+        const info=PawLabel.render(c,label,{w,h,template,light,contentScale:1});
         const pixels=c.getContext('2d').getImageData(0,0,c.width,c.height).data;
         let mono='';
         for(let i=0;i<pixels.length;i+=4){
@@ -80,6 +80,40 @@ async function test(browser) {
   console.log(`${decoded} full monochrome labels decoded with jsQR and ZXing: OK`);
   console.log('Sample 48x30 peak black dots per row (original, light):',peaks);
   assert.ok(peaks[1]<peaks[0]);
+  for (const template of ['cat','grid','bar','minimal']) for (const [contentScale,offsetX,offsetY] of [[1.05,1,-1],[.95,-1,1]]) {
+    const transformed=await page.evaluate(({template,contentScale,offsetX,offsetY})=>{
+      const c=document.createElement('canvas');
+      PawLabel.render(c,JSON.parse(PawAndroid.read()).label,{w:48,h:30,template,light:true,contentScale,offsetX,offsetY});
+      const W=c.width,H=c.height,data=c.getContext('2d').getImageData(0,0,W,H).data;
+      return {W,H,rgba:Array.from(data)};
+    },{template,contentScale,offsetX,offsetY});
+    assert.deepEqual([transformed.W,transformed.H],[384,240]);
+    if (template==='bar') {
+      const reader=new Code128Reader(); let found=false;
+      for(let y=100;y<220&&!found;y++) {
+        const row=new BitArray(transformed.W);
+        for(let x=0;x<transformed.W;x++) if(transformed.rgba[(y*transformed.W+x)*4]===0) row.set(x);
+        try { found=reader.decodeRow(y,row).getText()==='ZC-2026-001'; } catch {}
+      }
+      assert.ok(found,`${template} ${contentScale}`);
+    } else {
+      assert.equal(jsQR(Uint8ClampedArray.from(transformed.rgba),transformed.W,transformed.H)?.data,'ZC-2026-001',`${template} ${contentScale} ${offsetX},${offsetY}`);
+    }
+  }
+  const margins=await page.evaluate(()=>{const c=document.createElement('canvas');PawLabel.render(c,JSON.parse(PawAndroid.read()).label,{w:48,h:30,template:'cat',light:true});const p=c.getContext('2d').getImageData(0,0,384,240).data;let xs=[],ys=[];for(let y=0;y<240;y++)for(let x=0;x<384;x++)if(p[(y*384+x)*4]===0){xs.push(x);ys.push(y)}return [Math.min(...xs),Math.max(...xs),Math.min(...ys),Math.max(...ys)]});
+  assert.ok(margins[0]>0&&margins[1]<383&&margins[2]>0&&margins[3]<239);
+  await tap('[data-tab=settings]');
+  await page.locator('#contentScale').fill('120');
+  await page.locator('#offsetX').fill('4');
+  await page.locator('#offsetY').fill('-3');
+  assert.equal(await page.inputValue('#contentScale'),'120');
+  assert.equal(await page.inputValue('#offsetX'),'4');
+  assert.equal(await page.inputValue('#offsetY'),'-3');
+  await tap('#resetSettings');
+  assert.equal(await page.inputValue('#contentScale'),'100');
+  assert.equal(await page.inputValue('#offsetX'),'0');
+  assert.equal(await page.inputValue('#offsetY'),'0');
+  await tap('[data-tab=edit]');
   await page.fill('#code','设备-研发-003');
   const rgba=await page.evaluate(()=>Array.from(document.querySelector('#label').getContext('2d').getImageData(0,0,384,240).data));
   assert.equal(jsQR(Uint8ClampedArray.from(rgba),384,240)?.data,'设备-研发-003');
