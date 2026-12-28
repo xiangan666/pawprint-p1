@@ -5,9 +5,12 @@ import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothManager;
+import android.content.ClipData;
+import android.content.ContentResolver;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
@@ -15,6 +18,7 @@ import android.graphics.Insets;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.OpenableColumns;
 import android.provider.Settings;
 import android.util.Base64;
 import android.view.View;
@@ -32,7 +36,11 @@ import org.json.JSONException;
 import org.json.JSONObject;
 import java.io.ByteArrayInputStream;
 import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
@@ -40,11 +48,19 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public final class MainActivity extends Activity {
-    private static final int ACCESS = 301, EXPORT = 302, EXPORT_LOG = 303, PHOTO = 304;
-    private static final String PROFILE = "爪印工坊 v1.0.5 · LPAPI 2.2.20261021 · Android API " + Build.VERSION.SDK_INT;
-    private int photoRequest = -1;
+    private static final int ACCESS = 301, EXPORT = 302, EXPORT_LOG = 303, FIRST_PICKER = 304;
+    private static final long MAX_JS_INTEGER = (1L << 53) - 1;
+    private static final String PROFILE = "爪印工坊 v1.1.0 · LPAPI 2.2.20261021 · Android API " + Build.VERSION.SDK_INT;
+    private int nextPickerCode = FIRST_PICKER;
+    private PhotoRequest pendingPhoto;
+    private volatile TemplateRequest pendingTemplate;
+    private volatile int pageGeneration;
     private static final String ORIGIN = "file:///android_asset/";
     private final ExecutorService fileWriter = Executors.newSingleThreadExecutor();
+    private final ExecutorService templateIO = Executors.newSingleThreadExecutor();
+    private final ExecutorService updateIO = Executors.newSingleThreadExecutor();
+    private boolean checking;
+    private ShelfFiles shelf;
     private WebView page;
     private P1Printer printer;
     private SharedPreferences storage;
@@ -56,7 +72,9 @@ public final class MainActivity extends Activity {
     @Override @SuppressLint("SetJavaScriptEnabled")
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        if (state != null) nextPickerCode = state.getInt("nextPickerCode", FIRST_PICKER);
         storage = getSharedPreferences("pawprint", MODE_PRIVATE);
+        shelf = new ShelfFiles(new File(getFilesDir(), "shelf"));
         history = new MaintenanceLog(new File(getNoBackupFilesDir(), "maintenance"));
         recording = storage.getBoolean("recording", true);
         log("[启动] " + PROFILE);
@@ -103,6 +121,11 @@ public final class MainActivity extends Activity {
                 if (url.startsWith(ORIGIN) && !url.contains("..") && !url.contains("%")) return null;
                 return new WebResourceResponse("text/plain", "UTF-8", new ByteArrayInputStream(new byte[0]));
             }
+            @Override public void onPageStarted(WebView view, String url, Bitmap icon) {
+                pageGeneration++;
+                pendingPhoto = null;
+                pendingTemplate = null;
+            }
             @Override public void onPageFinished(WebView view, String url) { pageLoaded = true; }
         });
         page.setWebChromeClient(new android.webkit.WebChromeClient() {
@@ -123,14 +146,25 @@ public final class MainActivity extends Activity {
     private final class AppBridge {
         @JavascriptInterface public String read() { return storage.getString("studio", "{}"); }
         @JavascriptInterface public String lastTrace() { return storage.getString("lastTrace", ""); }
-        @JavascriptInterface public boolean save(String state) {
-            if (state == null || state.length() > 512000) return false;
-            storage.edit().putString("studio", state).apply();
-            return true;
-        }
+        @JavascriptInterface public String shelfGet(String key) { return shelf.get(key); }
+        @JavascriptInterface public boolean shelfPut(String key, String json) { return shelf.put(key, json); }
+        @JavascriptInterface public boolean shelfRemove(String key) { return !"root".equals(key) && shelf.remove(key); }
         @JavascriptInterface public void post(String json) {
-            if (json == null || json.length() > 1100000) return;
-            runOnUiThread(() -> { if (!destroyed) handle(json); });
+            if (json == null || json.length() > 16 * 1024 * 1024) return;
+            int generation = pageGeneration;
+            if (json.length() > 1100000) {
+                // Parse large envelopes on WebView's bridge thread, never on the UI thread.
+                if (!json.contains("\"exportTemplate\"")) return;
+                try {
+                    JSONObject msg = new JSONObject(json);
+                    if (!"exportTemplate".equals(msg.opt("action"))) return;
+                    runOnUiThread(() -> {
+                        if (!destroyed && generation == pageGeneration) pickTemplate(msg, true);
+                    });
+                } catch (JSONException ignored) { /* Not a valid export envelope. */ }
+                return;
+            }
+            runOnUiThread(() -> { if (!destroyed && generation == pageGeneration) handle(json); });
         }
     }
 
@@ -172,13 +206,18 @@ public final class MainActivity extends Activity {
         if ("trace".equals(type) && recording && !"".equals(fields[1])) {
             storage.edit().putString("lastTrace", (String) fields[1]).apply();
         }
+        String script = eventScript(type, fields);
+        if (script != null) page.evaluateJavascript(script, null);
+    }
+
+    private static String eventScript(String type, Object... fields) {
         JSONObject event = new JSONObject();
         try {
             event.put("type", type);
             for (int i = 0; i < fields.length; i += 2) event.put((String) fields[i], fields[i + 1]);
-        } catch (JSONException e) { return; }
+        } catch (JSONException e) { return null; }
         String safe = event.toString().replace("\u2028", "\\u2028").replace("\u2029", "\\u2029");
-        page.evaluateJavascript("window.pawEvent && window.pawEvent(" + safe + ")", null);
+        return "window.pawEvent && window.pawEvent(" + safe + ")";
     }
 
     private void handle(String json) {
@@ -190,6 +229,12 @@ public final class MainActivity extends Activity {
                 case "connect": printer.connect(msg.getInt("id"), msg.getInt("search")); break;
                 case "disconnect": printer.disconnect(); break;
                 case "sync": printer.state(); break;
+                case "checkUpdates": checkUpdates(requestId(msg)); break;
+                case "openRepo": visit(TagUpdates.REPO); break;
+                case "openVersions":
+                    String tag = msg.optString("tag", "");
+                    visit(TagUpdates.REPO + (TagUpdates.valid(tag) ? "/releases/tag/" + tag : "/tags"));
+                    break;
                 case "logs": showLogs(); break;
                 case "exportLogs": exportLogs(); break;
                 case "clearLogs": clearLogs(); break;
@@ -204,18 +249,10 @@ public final class MainActivity extends Activity {
                 case "permissions": startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                         Uri.parse("package:" + getPackageName()))); break;
                 case "probe": printer.print(null, LabelSpec.probe(msg.getInt("w"), msg.getInt("h"))); break;
-                case "pickCalibration":
-                    if (photoRequest != -1) {
-                        send("calibrationPhoto","request",msg.getInt("request"),"error","上一张照片还在处理，请稍后再选");
-                        break;
-                    }
-                    photoRequest=msg.getInt("request");
-                    try {
-                        startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
-                            .addCategory(Intent.CATEGORY_OPENABLE).setType("image/*")
-                            .putExtra(Intent.EXTRA_LOCAL_ONLY,true).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),PHOTO);
-                    } catch (RuntimeException error) { replyPhoto(photoRequest,null,"无法打开选图器，请检查系统文件应用"); }
-                    break;
+                case "pickCalibration": pickPhoto(msg, false); break;
+                case "pickArtwork": pickPhoto(msg, true); break;
+                case "importTemplate": pickTemplate(msg, false); break;
+                case "exportTemplate": pickTemplate(msg, true); break;
                 case "calibrationPrint": output(msg); break;
                 case "print": case "export": output(msg); break;
             }
@@ -235,6 +272,43 @@ public final class MainActivity extends Activity {
             log("[设备异常] " + MaintenanceLog.fault(e));
             printer.reset("设备服务异常，请检查蓝牙后重试");
         }
+    }
+
+    private void visit(String url) {
+        try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); }
+        catch (RuntimeException e) { send("notice", "message", "请在浏览器中打开项目仓库"); }
+    }
+
+    // Executed once per editor launch or on explicit request, never from onResume.
+    private void checkUpdates(long id) {
+        if (id == 0) return;
+        if (checking) {
+            send("updates", "request", id, "error", true, "message", "已有检查在进行，请稍后再试");
+            return;
+        }
+        checking = true;
+        int generation = pageGeneration;
+        updateIO.execute(() -> {
+            String current = "", tag = "", message;
+            boolean error = false, newer = false;
+            try {
+                current = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+                tag = TagUpdates.latest();
+                if (tag.isEmpty()) message = "仓库暂未找到稳定版本标签";
+                else {
+                    newer = TagUpdates.compare(tag, current) > 0;
+                    message = newer ? "发现新版本 " + tag + "，可前往 GitHub 查看" : "当前已是最新版本 · 仓库标签 " + tag;
+                }
+            } catch (IOException | PackageManager.NameNotFoundException | RuntimeException failure) {
+                error = true;
+                message = "暂时无法检查更新，请稍后重试";
+            }
+            Object[] fields = {"request", id, "current", current, "tag", tag, "error", error, "newer", newer, "message", message};
+            runOnUiThread(() -> {
+                checking = false;
+                if (!destroyed && generation == pageGeneration) send("updates", fields);
+            });
+        });
     }
 
     private void scan(boolean request) {
@@ -282,7 +356,7 @@ public final class MainActivity extends Activity {
         }
         if ("export".equals(msg.getString("action"))) {
             if (exportBytes != null) return;
-            String stem = msg.optString("number", "P1").replaceAll("[^a-zA-Z0-9一-龥._-]", "_");
+            String stem = msg.optString("filename", "P1").replaceAll("[^a-zA-Z0-9一-龥._-]", "_");
             exportBytes = data;
             startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
                     .setType("image/png").putExtra(Intent.EXTRA_TITLE, "标签-" + stem + ".png"), EXPORT);
@@ -304,24 +378,216 @@ public final class MainActivity extends Activity {
         printer.print(bitmap, spec);
     }
 
-    private void replyPhoto(int id,String jpeg,String error) {
-        photoRequest=-1;
-        send("calibrationPhoto","request",id,"jpeg",jpeg,"error",error);
+    // Both pickers share Android's result-code space, not their JS request counters.
+    private int pickerCode() {
+        int code;
+        do {
+            code = nextPickerCode;
+            nextPickerCode = code == 0xffff ? FIRST_PICKER : code + 1;
+        } while ((pendingPhoto != null && pendingPhoto.code == code) ||
+                (pendingTemplate != null && pendingTemplate.code == code));
+        return code;
+    }
+
+    private static long requestId(JSONObject msg) {
+        Object raw = msg.opt("request");
+        if (!(raw instanceof Number)) return 0;
+        long id = ((Number) raw).longValue();
+        return id > 0 && id <= MAX_JS_INTEGER && id == ((Number) raw).doubleValue() ? id : 0;
+    }
+
+    private static final class TemplateRequest {
+        final int code;
+        final long id;
+        final boolean exporting;
+        boolean waiting;
+        String filename = "";
+        ByteBuffer bytes;
+
+        TemplateRequest(int code, long id, boolean exporting) {
+            this.code = code;
+            this.id = id;
+            this.exporting = exporting;
+        }
+    }
+
+    private void pickTemplate(JSONObject msg, boolean exporting) {
+        long id = requestId(msg);
+        if (id == 0) return;
+        if (pendingTemplate != null) {
+            if (pendingTemplate.id != id) send("templateFile", "request", id, "content", "", "error", "请等待上次模板操作完成");
+            return;
+        }
+        TemplateRequest request = new TemplateRequest(pickerCode(), id, exporting);
+        pendingTemplate = request;
+        if (!exporting) {
+            launchTemplate(request, null);
+            return;
+        }
+        templateIO.execute(() -> {
+            if (pendingTemplate != request) return;
+            try {
+                Object text = msg.opt("content");
+                if (!(text instanceof String)) throw new IOException();
+                request.bytes = TemplateFile.encode((String) text);
+                String title = TemplateFile.title(msg.optString("name", ""));
+                runOnUiThread(() -> launchTemplate(request, title));
+            } catch (TemplateFile.TooLarge e) {
+                replyTemplate(request, "", "模板文件超过 12 MiB，请分批导出", null);
+            } catch (IOException | RuntimeException | OutOfMemoryError e) {
+                replyTemplate(request, "", "无法生成 UTF-8 模板文件，请检查模板或分批导出", null);
+            }
+        });
+    }
+
+    private void launchTemplate(TemplateRequest request, String title) {
+        if (pendingTemplate != request) return;
+        try {
+            Intent picker = new Intent(request.exporting ? Intent.ACTION_CREATE_DOCUMENT : Intent.ACTION_OPEN_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_LOCAL_ONLY, true);
+            if (request.exporting) {
+                picker.setType("application/json").putExtra(Intent.EXTRA_TITLE, title)
+                        .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            } else {
+                picker.setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                        .putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/json", "text/json", "text/plain", "application/octet-stream"})
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            }
+            request.waiting = true;
+            startActivityForResult(picker, request.code);
+        } catch (RuntimeException e) {
+            replyTemplate(request, "", "无法打开模板文件选择器，请检查系统文件应用", null);
+        }
+    }
+
+    // Display locally in the import review only; never pass document URIs to JS.
+    private String displayName(Uri uri) {
+        try (Cursor cursor = getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                String name = cursor.getString(0);
+                if (name != null) return name.substring(0, Math.min(100, name.length()));
+            }
+        } catch (RuntimeException ignored) { /* use the selection ordinal */ }
+        return "";
+    }
+
+    private void transferTemplate(TemplateRequest request, Intent data, int index) {
+        if (pendingTemplate != request) return;
+        ClipData clip = data.getClipData();
+        int count = clip == null ? 0 : clip.getItemCount();
+        Runnable next = !request.exporting && index + 1 < count ? () -> transferTemplate(request, data, index + 1) : null;
+        templateIO.execute(() -> {
+            if (pendingTemplate != request) return;
+            request.filename = "";
+            try {
+                Uri uri = !request.exporting && count > 0 ? clip.getItemAt(index).getUri() : data.getData();
+                if (uri == null || !ContentResolver.SCHEME_CONTENT.equals(uri.getScheme())) throw new IOException();
+                String text = "";
+                if (request.exporting) {
+                    if (count > 1) throw new IOException();
+                    try (OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
+                        if (out == null) throw new IOException();
+                        out.write(request.bytes.array(), 0, request.bytes.remaining());
+                    }
+                } else {
+                    request.filename = displayName(uri);
+                    try (InputStream in = getContentResolver().openInputStream(uri)) { text = TemplateFile.read(in); }
+                }
+                replyTemplate(request, text, "", next);
+            } catch (TemplateFile.TooLarge e) {
+                replyTemplate(request, "", "单个模板文件不能超过 12 MiB", next);
+            } catch (CharacterCodingException e) {
+                replyTemplate(request, "", "模板文件不是有效的 UTF-8 文本", next);
+            } catch (IOException | RuntimeException | OutOfMemoryError e) {
+                replyTemplate(request, "", request.exporting ? "模板写入失败，请选择其他位置" : "模板读取失败，请检查本地文件", next);
+            }
+        });
+    }
+
+    private void replyTemplate(TemplateRequest request, String content, String error, Runnable next) {
+        if (pendingTemplate != request) return;
+        String script = next == null
+                ? eventScript("templateFile", "request", request.id, "content", content, "error", error, "name", request.filename)
+                : eventScript("templateFile", "request", request.id, "content", content, "error", error, "name", request.filename, "more", true);
+        runOnUiThread(() -> {
+            if (pendingTemplate != request || destroyed) return;
+            if (next == null) pendingTemplate = null;
+            // Backpressure: don't read the next file until this JS event has run.
+            page.evaluateJavascript(script, next == null ? null : ignored -> next.run());
+        });
+    }
+
+    private static final class PhotoRequest {
+        final int code;
+        final long id;
+        final boolean artwork;
+        boolean decoding;
+
+        PhotoRequest(int code, long id, boolean artwork) {
+            this.code = code;
+            this.id = id;
+            this.artwork = artwork;
+        }
+
+        String event() { return artwork ? "artwork" : "calibrationPhoto"; }
+    }
+
+    private void pickPhoto(JSONObject msg, boolean artwork) {
+        long id = requestId(msg);
+        if (id == 0) return;
+        if (pendingPhoto != null) {
+            if (pendingPhoto.id == id && pendingPhoto.artwork == artwork) return;
+            send(artwork ? "artwork" : "calibrationPhoto", "request", id, "jpeg", "", "error", "上一张图片还在处理，请稍后再选");
+            return;
+        }
+        PhotoRequest request = new PhotoRequest(pickerCode(), id, artwork);
+        pendingPhoto = request;
+        try {
+            startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE).setType("image/*")
+                    .putExtra(Intent.EXTRA_LOCAL_ONLY, true).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), request.code);
+        } catch (RuntimeException error) {
+            replyPhoto(request, "", "无法打开选图器，请检查系统文件应用");
+        }
+    }
+
+    private void replyPhoto(PhotoRequest request, String jpeg, String error) {
+        // Serialize the large JPEG event on the decoder thread, not in the WebView callback.
+        String script = eventScript(request.event(), "request", request.id, "jpeg", jpeg, "error", error);
+        runOnUiThread(() -> {
+            if (destroyed || pendingPhoto != request) return;
+            pendingPhoto = null;
+            if (script != null) page.evaluateJavascript(script, null);
+        });
     }
 
     @Override protected void onActivityResult(int code, int result, Intent data) {
         super.onActivityResult(code, result, data);
-        if(code==PHOTO) {
-            int id=photoRequest;
-            if(id<0) return;
-            Uri uri=data==null?null:data.getData();
-            if(result!=RESULT_OK || uri==null) { replyPhoto(id,null,"已取消选图，设置未改变"); return; }
-            fileWriter.execute(()->{
+        TemplateRequest template = pendingTemplate;
+        if (template != null && code == template.code) {
+            if (destroyed || !template.waiting) return;
+            template.waiting = false;
+            if (result != RESULT_OK || data == null) {
+                replyTemplate(template, "", template.exporting ? "已取消模板导出" : "已取消模板导入", null);
+            } else transferTemplate(template, data, 0);
+            return;
+        }
+        PhotoRequest request = pendingPhoto;
+        if (request != null && code == request.code) {
+            if (destroyed || request.decoding) return;
+            Uri uri = data == null ? null : data.getData();
+            if (result != RESULT_OK || uri == null) {
+                replyPhoto(request, "", request.artwork ? "已取消选图，画布未改变" : "已取消选图，设置未改变");
+                return;
+            }
+            request.decoding = true;
+            fileWriter.execute(() -> {
                 try {
-                    String jpeg=CalibrationPhoto.decode(getContentResolver(),uri);
-                    runOnUiThread(()->replyPhoto(id,jpeg,""));
+                    String jpeg = CalibrationPhoto.decode(getContentResolver(), uri, request.artwork);
+                    replyPhoto(request, jpeg, "");
                 } catch (Exception | OutOfMemoryError ex) {
-                    runOnUiThread(()->replyPhoto(id,null,"照片读取失败，请改用清晰的本地 JPEG 或 PNG"));
+                    replyPhoto(request, "", request.artwork ? "图片读取失败，请改用本地 JPEG 或 PNG" :
+                            "照片读取失败，请改用清晰的本地 JPEG 或 PNG");
                 }
             });
             return;
@@ -363,6 +629,12 @@ public final class MainActivity extends Activity {
         if (pageLoaded) handle("{\"action\":\"sync\"}");
     }
 
+    @Override protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        // Never restore a picker request into a new WebView or reuse its pending result code.
+        state.putInt("nextPickerCode", nextPickerCode);
+    }
+
     @Override public void onBackPressed() {
         page.evaluateJavascript("window.pawBack ? window.pawBack() : false", handled -> {
             if (!destroyed && !"true".equals(handled)) moveTaskToBack(true);
@@ -372,6 +644,10 @@ public final class MainActivity extends Activity {
     @Override protected void onDestroy() {
         log("[结束] 关闭应用会话，打印任务在途=" + printer.busy());
         destroyed = true;
+        pendingPhoto = null;
+        pendingTemplate = null;
+        templateIO.shutdown();
+        updateIO.shutdownNow();
         printer.dispose();
         fileWriter.shutdown();
         page.removeJavascriptInterface("PawAndroid");

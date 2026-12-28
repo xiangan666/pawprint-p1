@@ -137,7 +137,7 @@ async function checkLayout(page,decode) {
     const {raw,margins,error}=await page.evaluate(({template,contentScale})=>{
       const c=document.createElement('canvas'),view=document.createElement('canvas');
       const calibration={x:44,y:0,pw:320,ph:240};
-      const result=PawLabel.render(c,JSON.parse(PawAndroid.read()).label,{w:48,h:30,template,contentScale,light:true,calibration});
+      const result=PawLabel.render(c,window.fixture,{w:48,h:30,template,contentScale,light:true,calibration});
       PawCalibration.preview(c,view,calibration);
       const W=view.width,H=view.height,p=view.getContext('2d').getImageData(0,0,W,H).data;
       let raw='',l=W,r=W,t=H,b=H;
@@ -237,12 +237,15 @@ async function checkWorkflow({page,tap,notify,calls,screen,snap}) {
   await page.reload();
   await page.evaluate(()=>{
     const db=JSON.parse(PawAndroid.read());
-    Object.assign(db.cfg,{shiftDots:24,offsetX:1.25,offsetY:0,contentScale:.95,gap100:250});
-    db.saved=[{label:db.label,cfg:db.cfg}]; PawAndroid.save(JSON.stringify(db));
+    // Keep the size bound sensitive to accidental storage of camera frames.
+    const design=PawDesign.blank(48,30);
+    design.items.push(PawDesign.element(design,'text',{value:'P1',bind:'',x:144,y:100,w:96,h:40}));
+    Object.assign(db.cfg,{design,shiftDots:24,offsetX:1.25,offsetY:0,contentScale:.95,gap100:250});
+    db.saved=[{id:'before-cal',name:'校准前',cfg:db.cfg}]; PawAndroid.save(JSON.stringify(db));
   });
   await page.reload();
   const db=()=>page.evaluate(()=>JSON.parse(PawAndroid.read()));
-  const changeSize=async w=>{await tap('#size');await page.fill('#w',String(w));await tap('#applySize');};
+  const changeSize=async w=>{await tap('#paperSettings');await page.fill('#w',String(w));await tap('#applySize');};
   const photo=async (options={})=>page.evaluate(photograph,{...options,jpeg:true});
   const pick=async (button='#calChoose')=>{await tap(button);return (await calls('pickCalibration')).at(-1).request;};
   const send=async (request,jpeg)=>notify({type:'calibrationPhoto',request,jpeg});
@@ -254,7 +257,10 @@ async function checkWorkflow({page,tap,notify,calls,screen,snap}) {
     assert.ok(await page.isVisible('#calReview'),await page.textContent('#calStatus'));
   };
   const actual=await db();
-  await tap('#more'); await tap('#more'); await tap('[data-tab=settings]'); await tap('#calOpen');
+  assert.deepEqual(actual.cfg.design.items.map(e=>[e.kind,e.value]),[['text','P1']]);
+  assert.deepEqual(actual.saved[0].cfg.design,actual.cfg.design);
+  await tap('[data-tab=print]'); await tap('#more'); await tap('#more');
+  await tap('[data-tab=settings]'); await tap('#calOpen');
   await checkPrintPair({page,tap,notify,calls,screen});
   const cancelled=await pick();
   await notify({type:'calibrationPhoto',request:cancelled,error:'已取消选图'});
@@ -382,7 +388,7 @@ async function checkWorkflow({page,tap,notify,calls,screen,snap}) {
   await tap('#calOpen'); await show(); await tap('#calApply');
   await tap('#calOpen'); await show(); await tap('#calApply');
   assert.deepEqual((await db()).profiles['48x30'],measured);
-  await tap('#export'); await tap('#print');
+  await tap('[data-tab=print]'); await tap('#export'); await tap('#print');
   const job=(await calls('print'))[0];
   assert.deepEqual([job.copies,job.corrected,job.calX,job.calY,job.shiftDots,job.offsetX,job.offsetY,job.contentScale],[3,true,44,0,0,0,0,.95]);
   assert.equal(job.png,(await calls('export'))[0].png); assert.notEqual(job.png,await snap());
@@ -393,20 +399,22 @@ async function checkWorkflow({page,tap,notify,calls,screen,snap}) {
   },{png:job.png,p:measured});
   assert.deepEqual(projected,[384,240,true]);
   await notify({type:'result',ok:true,message:'打印完成'});
+  await tap('[data-tab=settings]');
   await page.fill('#offsetX','0.375'); await page.locator('#offsetX').blur();
   await page.reload(); await tap('[data-tab=settings]');
   assert.equal(await page.inputValue('#offsetX'),'0.375');
   await changeSize(40); assert.equal((await db()).cfg.offsetX,0);
   assert.doesNotMatch(await page.innerText('#calSummary'),/已校准/);
   await tap('#calOpen'); await show(await photo({w:40,x:8,y:-4})); await tap('#calApply');
-  await tap('#library'); await tap('.load'); await tap('#yes');
+  await tap('#library'); await tap('#records .load'); await tap('#yes');
   const reloaded=await db();
   assert.deepEqual([reloaded.cfg.w,reloaded.cfg.shiftDots,reloaded.cfg.offsetX,reloaded.cfg.offsetY],[48,0,0,0]);
+  assert.deepEqual(reloaded.cfg.design,actual.cfg.design);
   assert.deepEqual(reloaded.profiles['48x30'],measured);
   assert.equal(reloaded.profiles['40x30'].x,-8);
   await tap('[data-tab=settings]'); await tap('#calOpen'); await tap('#calClear');
   assert.deepEqual(Object.keys((await db()).profiles),['40x30']);
-  await tap('#resetSettings'); assert.deepEqual((await db()).profiles,{});
+  await tap('#resetSettings'); await tap('#yes'); assert.deepEqual((await db()).profiles,{});
   console.log('Paired and legacy photos: both orders, conflicts, retry, stale photos, preview, apply/undo, old offsets, two sizes and PNG parity: OK');
 }
 

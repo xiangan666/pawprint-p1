@@ -26,7 +26,7 @@ function hasIntactSymbol(rows,modules,bar) {
 
 async function checkStrokes(page,decode) {
   const modules=await page.evaluate(()=>{
-    const {number}=JSON.parse(PawAndroid.read()).label;
+    const {number}=window.fixture;
     const qr=qrcode(0,'M'); qr.addData(number,'Alphanumeric'); qr.make();
     const n=qr.getModuleCount(),bars=document.createElement('canvas');
     JsBarcode(bars,number,{format:'CODE128',width:1,height:1,displayValue:false,margin:0});
@@ -43,7 +43,7 @@ async function checkStrokes(page,decode) {
     const cfg={template,light,...stock},key=JSON.stringify(cfg);
     const {rows,error,warning}=await page.evaluate(cfg=>{
       const raw=document.createElement('canvas'),view=cfg.calibration?document.createElement('canvas'):raw;
-      const info=PawLabel.render(raw,JSON.parse(PawAndroid.read()).label,cfg);
+      const info=PawLabel.render(raw,window.fixture,cfg);
       if(cfg.calibration) PawCalibration.preview(raw,view,cfg.calibration);
       const w=view.width,h=view.height,pixels=view.getContext('2d').getImageData(0,0,w,h).data;
       const rows=[];
@@ -86,7 +86,7 @@ async function checkStrokes(page,decode) {
   }
   assert.ok(peaks[1]<peaks[0]);
   const details=await page.evaluate(()=>{
-    const label=JSON.parse(PawAndroid.read()).label;
+    const label=window.fixture;
     function sample(options={}) {
       const c=document.createElement('canvas');
       const info=PawLabel.render(c,label,{w:48,h:30,template:'cat',...options});

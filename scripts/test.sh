@@ -4,12 +4,17 @@ cd "$(dirname "$0")/.."
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/classes"
-javac --release 8 -encoding UTF-8 -d "$tmp/classes" app/src/main/java/net/pawprint/p1/{LabelSpec,MaintenanceLog}.java tests/{LabelSpecTest,MaintenanceLogTest}.java
+javac --release 8 -encoding UTF-8 -d "$tmp/classes" app/src/main/java/net/pawprint/p1/{LabelSpec,MaintenanceLog,TagUpdates,TemplateFile,ShelfFiles}.java tests/{LabelSpecTest,MaintenanceLogTest,TagUpdatesTest,TemplateFileTest,ShelfFilesTest}.java
 java -cp "$tmp/classes" net.pawprint.p1.LabelSpecTest
 java -cp "$tmp/classes" net.pawprint.p1.MaintenanceLogTest "$tmp"
+java -cp "$tmp/classes" net.pawprint.p1.TagUpdatesTest
+java -cp "$tmp/classes" net.pawprint.p1.TemplateFileTest
+java -cp "$tmp/classes" net.pawprint.p1.ShelfFilesTest "$tmp"
 if [[ -z "${NODE_PATH:-}" ]]; then
   npm install --prefix "$tmp" --no-audit --no-fund --ignore-scripts playwright@1.55.1 jsqr@1.4.0 @zxing/library@0.21.3
   "$tmp/node_modules/.bin/playwright" install chromium --only-shell
   export NODE_PATH="$tmp/node_modules"
 fi
 node tests/studio.cjs
+node tests/symbols.cjs
+node tests/canvas.cjs

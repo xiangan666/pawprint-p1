@@ -5,7 +5,7 @@ import sys
 
 root = Path(__file__).resolve().parents[1]
 assets = root / 'app/src/main/assets'
-apk = Path(sys.argv[1]) if len(sys.argv) > 1 else root / 'build/PawPrint-P1-v1.0.5.apk'
+apk = Path(sys.argv[1]) if len(sys.argv) > 1 else root / 'build/PawPrint-P1-v1.1.0.apk'
 with ZipFile(apk) as z:
     assert z.testzip() is None
     names = set(z.namelist())
@@ -17,10 +17,16 @@ with ZipFile(apk) as z:
     dex = z.read('classes.dex')
     for symbol in (b'Lnet/pawprint/p1/MainActivity;', b'Lnet/pawprint/p1/P1Printer;',
                    b'Lcom/dothantech/lpapi/LPAPI;', b'printBitmap', b'PawAndroid',
-                   b'Lnet/pawprint/p1/CalibrationPhoto;', b'pickCalibration', b'calibrationPhoto'):
+                   b'Lnet/pawprint/p1/CalibrationPhoto;', b'pickCalibration', b'calibrationPhoto',
+                   b'pickArtwork', b'artwork', b'shelfGet', b'shelfPut', b'shelfRemove',
+                   b'importTemplate', b'exportTemplate', b'checkUpdates', b'openVersions',
+                   b'https://api.github.com/repos/xiangan666/pawprint-p1/tags'):
         assert symbol in dex, symbol
     manifest = z.read('AndroidManifest.xml')
-    for encoding in ['utf-16-le', 'utf-8']:
-        for perm in ['INTERNET','READ_EXTERNAL_STORAGE','READ_MEDIA_IMAGES','CAMERA']:
+    encodings = ['utf-16-le', 'utf-8']
+    assert any('android.permission.INTERNET'.encode(e) in manifest for e in encodings)
+    assert b"connect-src 'none'" in z.read('assets/index.html')
+    for encoding in encodings:
+        for perm in ['READ_EXTERNAL_STORAGE','WRITE_EXTERNAL_STORAGE','READ_MEDIA_IMAGES','CAMERA','REQUEST_INSTALL_PACKAGES']:
             assert ('android.permission.'+perm).encode(encoding) not in manifest
-    print(f'APK: {len(files)} assets identical to source, native LPAPI + bridge present, no Internet permission.')
+    print(f'APK: {len(files)} assets identical to source, LPAPI + native tag check, no camera/media/install permissions.')

@@ -4,15 +4,14 @@
   const all = selector => [...document.querySelectorAll(selector)];
   const native = window.PawAndroid;
   const cal=window.PawCalibration;
+  const D=window.PawDesign,shelf=PawShelf(native);
   const post = (action, extra={}) => native && native.post(JSON.stringify({action,...extra}));
   const sample = {name:'无线机械键盘',number:'ZC-2026-001',dept:'设计部',owner:'林小满',place:'A 座 302',title:'固定资产',code:''};
   const recommended = {qualityVersion:1,light:false,density:8,speed:1,standardDensity:8,standardSpeed:1,lightDensity:6,lightSpeed:1};
-  const defaults = {w:48,h:30,template:'cat',...recommended,gap100:300,shiftDots:0,contentScale:1,offsetX:0,offsetY:0,templateTitles:{}};
+  const defaults = {...recommended,gap100:300,shiftDots:0,contentScale:1,offsetX:0,offsetY:0,alignedWith:''};
   const templates = {cat:'猫咪工牌',grid:'经典表格',bar:'条码档案',minimal:'简约大字'};
   const presets = [[48,30],[40,30],[40,25],[30,20],[48,40],[40,40]];
-  const keys = Object.keys(sample);
   const range = (v,min,max,alt) => Number.isInteger(v) && v>=min && v<=max ? v : alt;
-  const studioKey = 'pawprint.p1.v1';
   let toastId, tab='edit', sheet='', onConfirm, onCancel, focusBefore;
   let status='offline', printerName='', copies=1, sending=false, scanActive=false, report={};
 
@@ -21,10 +20,6 @@
     $('toast').textContent=message;
     $('toast').hidden=false;
     toastId=setTimeout(()=>{$('toast').hidden=true;},message.length>18?4400:2400);
-  }
-  function read() {
-    try { return JSON.parse(native?native.read():localStorage.getItem(studioKey))||{}; }
-    catch (_) { return {}; }
   }
   function quality(c) {
     // Older builds left the light cap in place when switching to standard.
@@ -37,24 +32,44 @@
       standardDensity:light?range(c.standardDensity,1,15,8):density,standardSpeed:light?range(c.standardSpeed,1,5,1):speed,
       lightDensity:light?density:range(c.lightDensity,1,6,6),lightSpeed:light?speed:range(c.lightSpeed,1,5,1)};
   }
-  function config(c={}, legacyTitle='固定资产') {
+  function config(c={},legacy) {
+    const w=range(c.w,30,48,48),h=range(c.h,20,60,30);
+    const classic=Object.keys(templates).includes(c.template)?c.template:'cat';
+    const title=c.templateTitles?.[c.template]??legacy?.title??sample.title;
+    const data={...legacy,title};
+    let design=D.restore(c.design,data);
+    if(!design&&legacy) {
+      design=D.fromStock(classic,w,h,data);
+      // Keep previously non-printed information as hidden, editable layers.
+      const retain=(prefix,value)=>{
+        if(value&&!design.items.some(e=>e.value===value))
+          design.items.push(D.element(design,'text',{value,prefix,hidden:true}));
+      };
+      if(classic==='bar') retain('二维码：',legacy.code);
+      for(const [key,name] of Object.entries(templates)) if(key!==classic) retain(name+'：',c.templateTitles?.[key]);
+    }
     return {
-      w:range(c.w,30,48,48),h:range(c.h,20,60,30),
-      template:Object.keys(templates).includes(c.template)?c.template:'cat',
+      w,h,template:'custom',design:design?D.resize(design,w,h):D.blank(w,h),
+      designId:String(c.designId||'').slice(0,48),recordId:String(c.recordId||'').slice(0,48),loose:!!legacy||!!c.loose,
       ...quality(c),
       gap100:range(c.gap100,0,1000,300),shiftDots:range(c.shiftDots,-24,24,0),
       contentScale:Number.isFinite(c.contentScale) && c.contentScale>=.65 && c.contentScale<=1.35 ? c.contentScale : range(c.contentScale,65,135,100)/100,
       alignedWith:typeof c.alignedWith==='string'?c.alignedWith:'',
       offsetX:Number.isFinite(Number(c.offsetX))?Number(c.offsetX):0,
-      offsetY:Number.isFinite(Number(c.offsetY))?Number(c.offsetY):0,
-      templateTitles:Object.fromEntries(Object.keys(templates).map(k=>[k,String(c.templateTitles?.[k]??legacyTitle).slice(0,24)]))
+      offsetY:Number.isFinite(Number(c.offsetY))?Number(c.offsetY):0
     };
   }
-  function clean(item) {
-    return Object.fromEntries(keys.map(k=>[k,String(item[k]??'').slice(0,$(k).maxLength)]));
+  const initial=shelf.read(),migrated=initial.shelf===1;
+  if(initial.readFailed) $('storeWarning').textContent='标签库读取失败，已暂停写入以保护旧数据。可先导出当前画布。';
+  let designs=migrated?initial.designs:[],autoUpdates=initial.autoUpdates!==false;
+  const seen=new Set();
+  if(!migrated&&Array.isArray(initial.designs)) for(const entry of initial.designs) {
+    const design=D.restore(entry?.design,{...initial.label,title:entry?.title??initial.label?.title});
+    if(!design||typeof entry.id!=='string'||!entry.id||seen.has(entry.id)) continue;
+    seen.add(entry.id);
+    designs.push({id:entry.id,name:String(entry.name||'未命名').slice(0,30),design});
   }
-  const initial = read();
-  let label = clean(initial.label||sample), cfg = config(initial.cfg||{},initial.label?.title||sample.title);
+  let cfg=config(initial.cfg||{},initial.label);
   const stock=(c=cfg)=>`${c.w}x${c.h}`;
   const profiles=Object.create(null);
   for (const [key,p] of Object.entries(initial.profiles||{})) {
@@ -83,16 +98,31 @@
     if (cfg.alignedWith!==fingerprint(p)) cfg=centered(cfg,p);
   }
   alignStock();
-  let saved = (Array.isArray(initial.saved)?initial.saved:[]).filter(e=>e && e.label && e.cfg).slice(0,100)
-    .map(e=>({label:clean(e.label),cfg:config(e.cfg,e.label.title||sample.title)}));
-  function store() {
+  let saved=migrated?initial.saved:(Array.isArray(initial.saved)?initial.saved:[]).filter(e=>e?.cfg&&(e.label||e.cfg.design))
+    .map((e,i)=>({id:e.id||'saved'+i,name:String(e.name||e.label?.name||e.label?.number||'旧版标签').slice(0,30),
+      cfg:{...config(e.cfg,e.label),designId:'',recordId:'',loose:false}}));
+  let draftTimer=0;
+  function store(transaction=false) {
     try {
-      const raw=JSON.stringify({label,cfg,saved,profiles});
-      if (native) { if (!native.save(raw)) throw new Error(); }
-      else localStorage.setItem(studioKey,raw);
+      ({designs,saved}=shelf.save({cfg,saved,profiles,designs,autoUpdates}));
+      clearTimeout(draftTimer);draftTimer=0;$('storeWarning').hidden=true;
       return true;
-    } catch (_) { toast('本机存储不可用，请先导出标签'); return false; }
+    } catch (error) {
+      if(!transaction) $('storeWarning').hidden=false;
+      toast(error instanceof RangeError||error.name==='QuotaExceededError'?'本机写入失败，请检查剩余存储空间':'本机保存失败，请先导出模板');
+      return false;
+    }
   }
+  function changed(design,live) {
+    cfg={...cfg,design,loose:true};
+    clearTimeout(draftTimer);
+    if(live) draftTimer=setTimeout(()=>store(),140);else store();
+  }
+  function flush() { if(draftTimer) store(); }
+  document.addEventListener('focusin',e=>document.body.classList.toggle('typing',e.target.matches('textarea,input:not([type=checkbox],[type=range])')));
+  document.addEventListener('focusout',()=>{document.body.classList.remove('typing');flush();});
+  document.addEventListener('visibilitychange',()=>{if(document.hidden) flush();});
+  window.addEventListener('pagehide',flush);
   function icon(symbol) {
     const ns='http://www.w3.org/2000/svg', svg=document.createElementNS(ns,'svg'), use=document.createElementNS(ns,'use');
     use.setAttribute('href','#'+symbol); svg.append(use); return svg;
@@ -118,9 +148,14 @@
   }
   function closeSheet() {
     const cancel=sheet==='confirm'?onCancel:null;
+    if(sheet==='batchForm') exchange.clearReview();
+    if(sheet==='designForm') {
+      $('designOther').onclick=$('designSubmit').onclick=null;
+      $('importPreview').width=1;
+    }
     if (sheet==='devices') { scanActive=false; resumeCal=false; post('stop'); }
     if (sheet==='calPanel') leaveCalibration();
-    sheet=''; $('backdrop').hidden=true;
+    sheet=''; onCancel=onConfirm=null; $('backdrop').hidden=true;
     document.body.classList.remove('modal');
     if (focusBefore && focusBefore.tagName==='BUTTON') focusBefore.focus({preventScroll:true});
     if (cancel) cancel();
@@ -133,14 +168,15 @@
   $('close').onclick=$('cancel').onclick=closeSheet;
   $('backdrop').onclick=e=>{ if (e.target===$('backdrop')) closeSheet(); };
   window.pawBack=()=>{
+    flush();
     if (sheet) { closeSheet(); return true; }
     if (tab!=='edit') { changeTab('edit'); return true; }
-    return false;
+    return designer.back();
   };
   document.addEventListener('keydown',e=>{ if (e.key==='Escape') window.pawBack(); });
 
   function draw(view,c,raw=document.createElement('canvas'),p=profile()) {
-    const result=window.PawLabel.render(raw,{...label,title:c.templateTitles[c.template]},{...c,calibration:p});
+    const result=window.PawLabel.render(raw,{},{...c,calibration:p});
     if(p) cal.preview(raw,view,p);
     else {
       view.width=raw.width; view.height=raw.height;
@@ -155,71 +191,227 @@
     const size=`${cfg.w} × ${cfg.h} mm`;
     $('size').querySelector('span').textContent=size;
     $('paperSettings').querySelector('span').textContent=size;
+    $('printStock').textContent=size;
+    $('printQuality').textContent=`${cfg.light?'轻印':'标准'} · 浓度 ${cfg.density} / 速度 ${cfg.speed}`;
     $('calSummary').textContent=profile()?`已校准 · ${summary(profile())}`:'双张精校 · 自动识别 A / B';
     $('warning').textContent=report.error||report.warning||'';
     $('warning').hidden=!$('warning').textContent;
-    $('qrField').hidden=cfg.template==='bar';
-    $('barNote').hidden=cfg.template!=='bar';
-    if (tab==='styles') thumbnails();
   }
-  function fill() {
-    // Sample data and older drafts can carry the title of a different template.
-    label.title=cfg.templateTitles[cfg.template];
-    keys.forEach(k=>{$(k).value=label[k];});
-    settings(); paint(); store();
-  }
+  const designer=PawDesigner({toast,confirmAction,post,changed});
   function changeTab(next) {
+    flush();
+    if(next!=='edit'&&tab==='edit') designer.pause();
+    if(tab==='styles'&&next!==tab) exchange.leave();
     tab=next;
+    $('editActions').hidden=tab!=='edit';
+    all('[data-page]').forEach(el=>el.hidden=el.dataset.page!==tab);
     all('[data-tab]').forEach(btn=>{
-      const active=btn.dataset.tab===next;
-      btn.setAttribute('aria-pressed',active); $(btn.dataset.tab).hidden=!active;
+      if(btn.dataset.tab===tab) btn.setAttribute('aria-current','page');else btn.removeAttribute('aria-current');
     });
-    if (next==='styles') thumbnails();
+    if(tab==='edit') designer.resume(cfg);
+    if(tab==='styles') thumbnails();
+    if(tab==='print') paint();
+    if(tab==='shelf') listRecords();
+    if(tab==='settings') { settings();paint(); }
   }
-  all('[data-tab]').forEach(btn=>{btn.onclick=()=>changeTab(btn.dataset.tab);});
-  keys.forEach((k,index)=>{
-    $(k).oninput=()=>{ label[k]=$(k).value; paint(); store(); };
-    $(k).onkeydown=e=>{
-      if (e.key==='Enter' && !e.isComposing) {
-        e.preventDefault();
-        const next=$(keys[index+1]);
-        if (next && next.offsetWidth) next.focus(); else $(k).blur();
-      }
-    };
-  });
-  $('advance').onclick=()=>{
-    const old=label.number.trim();
-    const match=old.match(/\d+$/);
-    let digits=match?match[0].split(''):[], carry=1;
-    for (let i=digits.length-1;i>=0 && carry;i--) {
-      const n=Number(digits[i])+carry; digits[i]=String(n%10); carry=n>9?1:0;
+  all('[data-tab]').forEach(btn=>{btn.onclick=()=>{if(tab!==btn.dataset.tab) changeTab(btn.dataset.tab);};});
+  $('printOptions').onclick=()=>changeTab('settings');
+  $('settingsPreview').onclick=()=>changeTab('print');
+  // Never discard the current document when switching or managing the library fails.
+  function commitState(next,list=designs,records=saved) {
+    const previous=[cfg,designs,saved];
+    cfg=next; designs=list; saved=records;
+    if(store(true)) return true;
+    [cfg,designs,saved]=previous;
+    return false;
+  }
+  function switchLayout(next) {
+    if(!cfg.loose) return next();
+    confirmAction('替换画布草稿','当前画布有未另存的修改。若需要保留，请先保存到标签夹或存为模板。','替换',next);
+  }
+  function openDraft(next) {
+    const previous=cfg;cfg=next;alignStock();next=cfg;cfg=previous;
+    if(!commitState(next)) return false;
+    if(sheet) closeSheet();
+    copies=1;counts();designer.open(cfg);changeTab('edit');settings();paint();
+    return true;
+  }
+  function applyDesign(design,designId='') {
+    switchLayout(()=>{
+      const adapted=stock(design)!==stock();
+      if(openDraft({...cfg,design:D.resize(design,cfg.w,cfg.h),designId,recordId:'',loose:adapted})&&adapted)
+        toast(`已适配 ${cfg.w} × ${cfg.h} mm，原模板尺寸不变`);
+    });
+  }
+  $('newLabel').onclick=$('blankCanvas').onclick=()=>applyDesign(D.blank(cfg.w,cfg.h));
+  const builtins=[];
+  for(const [where,names] of [['templates',PawPresets.names],['classic',templates]]) {
+    for(const [id,title] of Object.entries(names)) {
+      const btn=make('button',''),thumb=make('canvas','');btn.dataset.template=id;
+      btn.append(thumb,make('span','',title));$(where).append(btn);
+      builtins.push(()=>{
+        const design=where==='classic'?D.fromStock(id,cfg.w,cfg.h,sample):PawPresets.make(id,cfg.w,cfg.h);
+        draw(thumb,{...cfg,design});
+        btn.onclick=()=>applyDesign(design);
+      });
     }
-    if (carry) digits.unshift('1');
-    const next=match?old.slice(0,match.index)+digits.join(''):(old?old+'-':'ZC-')+'001';
-    if (next.length>$('number').maxLength) return toast('编号已到长度上限');
-    label.number=next; fill();
-    if (label.code.trim() && cfg.template!=='bar') toast('编号已更新，自定义二维码内容保持不变');
-  };
-  $('newLabel').onclick=()=>confirmAction('新建标签','清空当前资产资料，保留标题、纸张和打印设置。已保存的标签不受影响。','新建',()=>{
-    label=clean({title:label.title}); copies=1; counts(); fill(); $('name').focus();
-  });
-  $('example').onclick=()=>confirmAction('载入示例','示例会替换当前草稿，标签夹中的内容不变。','载入',()=>{
-    label={...sample}; fill(); window.scrollTo(0,0);
-  });
-
-  const templateButtons=Object.entries(templates).map(([id,title])=>{
-    const button=make('button',''); button.dataset.template=id;
-    button.append(make('canvas',''),make('span','',title));
-    button.onclick=()=>{ cfg.template=id; label.title=cfg.templateTitles[id]; $('title').value=label.title; paint(); store(); };
-    $('templates').append(button); return button;
-  });
+  }
   function thumbnails() {
-    for (const btn of templateButtons) {
-      const template=btn.dataset.template;
-      btn.setAttribute('aria-pressed',cfg.template===template);
-      draw(btn.querySelector('canvas'),{...cfg,template});
+    builtins.forEach(build=>build());renderDesigns();
+  }
+  function unique(base,list=designs) {
+    return PawExchange.names(list)(base);
+  }
+  function promptDesign({name,heading,help,submit,other=false,accept,draft=false,template=true,preview=false}) {
+    $('saveModes').hidden=$('exportDraft').hidden=!draft;
+    $('importPreview').hidden=!preview;
+    $('saveTemplate').setAttribute('aria-pressed',template);$('saveRecord').setAttribute('aria-pressed',!template);
+    $('nameLabel').textContent=template?'模板名称':'作品名称';
+    $('designName').value=name; $('designSubmit').textContent=submit; $('designHelp').textContent=help;
+    $('designOther').hidden=!other;
+    function done(copy) {
+      let chosen=$('designName').value.trim();
+      if(!chosen) return toast('请填写名称');
+      if(copy&&chosen===name) chosen=unique(PawExchange.clip(chosen,27)+' 副本',template?designs:saved);
+      accept(chosen,copy);
+    }
+    $('designOther').onclick=()=>done(true); $('designSubmit').onclick=()=>done(false);
+    showSheet('designForm',heading);
+  }
+  let sequence=Date.now();
+  const usedIds=new Set([...designs,...saved].map(item=>item.id));
+  function newId() {
+    let id;
+    do {id='d'+(sequence++).toString(36);} while(usedIds.has(id));
+    usedIds.add(id);
+    return id;
+  }
+  function entry(name,design,old) {
+    if(designs.some(t=>t.name===name&&t!==old)) {toast('已有同名模板，请换一个名称');return;}
+    return {id:old?.id||newId(),name,design:D.copy(design)};
+  }
+  const caption=d=>d.items.find(e=>e.kind==='text'&&!e.hidden&&e.value.trim())?.value.trim().split('\n')[0].slice(0,30)||'我的标签';
+  function saveCanvas(template) {
+    flush();
+    const {design}=cfg;
+    if(!design.items.length) return toast('请先在画布上添加元素');
+    const source=template?designs.find(d=>d.id===cfg.designId):saved.find(d=>d.id===cfg.recordId);
+    const noun=template?'模板':'标签';
+    promptDesign({name:source?.name||unique(template?'我的模板':caption(design),template?designs:saved),
+      heading:'保存画布',draft:true,template,submit:(source?'更新原':'保存')+noun,other:!!source,
+      help:`${design.w} × ${design.h} mm · ${design.items.length} 个元素。`+(template?'保留全部可编辑内容和组合；套用时适配当前纸张。':'包含纸张尺寸和打印参数，不会修改模板。'),
+      accept:(name,copy)=>{
+        const old=copy?null:source;
+        let ok;
+        if(template) {
+          const item=entry(name,design,old); if(!item) return;
+          ok=commitState({...cfg,designId:item.id,recordId:'',loose:false},[item,...designs.filter(d=>d!==old)]);
+        } else {
+          const id=old?.id||newId();
+          const item={id,name,cfg:{...cfg,design:D.copy(design),designId:'',recordId:'',loose:false}};
+          ok=commitState({...cfg,recordId:id,designId:'',loose:false},designs,[item,...saved.filter(d=>d!==old)]);
+        }
+        if(ok) {
+          closeSheet();
+          if(template) resetDesignList();
+          else {recordPage=0;$('query').value='';if(tab==='shelf') listRecords();}
+          toast(template?'已存入我的模板':'已保存到我的标签夹');
+        }
+      }});
+  }
+  $('save').onclick=$('saveRecord').onclick=$('recordSave').onclick=()=>saveCanvas(false);
+  $('designSave').onclick=$('saveTemplate').onclick=()=>saveCanvas(true);
+  const exchange=PawExchange.exchange({native,post,toast,make,showSheet,confirmAction,promptDesign,
+    ready:()=>tab==='styles'&&!sheet,library:()=>designs,load:shelf.load,
+    commit:items=>{
+      const incoming=items.map(({name,design})=>({id:newId(),name,design}));
+      if(commitState(cfg,[...incoming,...designs])) {
+        closeSheet();resetDesignList();toast(`已导入 ${items.length} 个模板，点击卡片即可编辑`);
+      }
+    }});
+  $('exportDraft').onclick=()=>{
+    const name=$('designName').value.trim();
+    if(!name) return toast('请填写模板名称');
+    closeSheet();exchange.single(name,cfg.design);
+  };
+  let templatePage=0,recordPage=0,batch=false;
+  const selected=new Set();
+  const filtered=(list,id)=>{
+    const query=$(id).value.trim().toLowerCase();return query?list.filter(ref=>shelf.matches(ref,query)):list;
+  };
+  function topOf(id) {document.querySelector('#'+id+' .panel-body').scrollTop=0;}
+  function resetDesignList() {
+    templatePage=0;$('templateSearch').value='';batch=false;selected.clear();
+    if(tab==='styles') renderDesigns();topOf('styles');
+  }
+  $('batchMode').onclick=()=>{batch=!batch;selected.clear();renderDesigns();};
+  $('templateSearch').oninput=()=>{templatePage=0;renderDesigns();};
+  $('batchExport').onclick=()=>{if(selected.size) exchange.batch(designs.filter(item=>selected.has(item.id)));};
+  function renderDesigns() {
+    const list=$('designList');list.replaceChildren();$('designCount').textContent=`${designs.length} 份 · 仅本机`;
+    $('batchMode').hidden=$('templateSearch').hidden=!designs.length;
+    if(!designs.length) {batch=false;$('templateSearch').value='';}
+    $('batchMode').textContent=batch?'结束多选':'批量导出';
+    $('batchTools').hidden=!batch;
+    const matches=filtered(designs,'templateSearch');
+    const checked=()=>matches.every(item=>selected.has(item.id));
+    function tally() {
+      $('batchStatus').textContent=`已选 ${selected.size} 份`;
+      $('selectAll').textContent=(matches.length&&checked()?'全不选':'全选')+(matches===designs?'':'匹配项');
+      $('selectAll').disabled=!matches.length;$('batchExport').disabled=!selected.size;
+    }
+    $('selectAll').onclick=()=>{
+      const clear=checked();for(const item of matches) if(clear) selected.delete(item.id);else selected.add(item.id);
+      renderDesigns();
+    };
+    if(batch) tally();
+    if(!matches.length) list.append(make('p','empty',designs.length?'没有匹配的模板':'选择「存为模板」保存当前画布，或导入 .paw.json 文件。'));
+    const rows=PawExchange.pager('templatePages',matches,templatePage,i=>{templatePage=i;renderDesigns();topOf('styles');});
+    for(const item of rows) {
+      const card=make('div','design-card'),pick=make('button','design-pick'),thumb=make('canvas',''),caption=make('span','');
+      const active=cfg.designId===item.id&&!cfg.loose;
+      function mark(active) {card.classList.toggle('chosen',active);pick.setAttribute('aria-pressed',active);}
+      mark(batch?selected.has(item.id):active);
+      let design,result;
+      try {
+        design=shelf.load(item).design;
+        result=draw(thumb,{...cfg,design:D.resize(design,cfg.w,cfg.h)});
+      } catch (_) {pick.disabled=true;thumb.hidden=true;}
+      const dimensions=result?`${design.w} × ${design.h} mm`:'读取失败';
+      const hint=!result||batch?'':result.error?' · 待检查':stock(design)!==stock()?' · 适配纸张':active?' · 使用中':' · 点击套用';
+      caption.append(make('b','',item.name),make('small','',dimensions+hint));
+      pick.append(thumb,caption,icon(batch||active?'tick':'next'));
+      if(batch) {
+        card.classList.add('checkable');
+        pick.onclick=()=>{
+          if(selected.has(item.id)) selected.delete(item.id);else selected.add(item.id);
+          mark(selected.has(item.id));tally();
+        };
+        card.append(pick);list.append(card);continue;
+      }
+      pick.onclick=()=>applyDesign(design,item.id);
+      const line=make('div','design-line');
+      function action(k,text,fn) {const b=make('button','',text);b.dataset.library=k;b.disabled=!result&&k!=='remove';b.onclick=fn;line.append(b);}
+      action('edit','编辑',pick.onclick);
+      function manage(copy) {
+        promptDesign({name:copy?unique(PawExchange.clip(item.name,27)+' 副本'):item.name,heading:copy?'复制模板':'重命名模板',
+          submit:copy?'创建副本':'保存名称',help:`原模板「${item.name}」 · ${dimensions}，标签内容不变。`,
+          accept:name=>{
+            const t=entry(name,design,copy?null:item);if(!t) return;
+            const updated=copy?[t,...designs]:designs.map(d=>d===item?t:d);
+            if(commitState(cfg,updated)) {closeSheet();if(copy) resetDesignList();else renderDesigns();toast(copy?'已复制模板':'已重命名');}
+          }});
+      }
+      action('rename','重命名',()=>manage(false));action('copy','复制',()=>manage(true));
+      action('export','导出',()=>exchange.single(item.name,design));
+      action('remove','删除',()=>confirmAction('删除模板',`删除「${item.name}」？当前草稿和标签夹中的副本会保留。`,'删除',()=>{
+        const next=cfg.designId===item.id?{...cfg,designId:'',loose:true}:cfg;
+        if(commitState(next,designs.filter(t=>t!==item))) {renderDesigns();toast('已删除模板');}
+      }));
+      card.append(pick,line);list.append(card);
     }
   }
+
   for (let gap=0;gap<=1000;gap+=50) $('gap100').add(new Option(`${(gap/100).toFixed(2)} mm`,String(gap)));
   function settings() {
     $('light').checked=cfg.light;
@@ -248,8 +440,6 @@
     if (!Number.isFinite(value)) {$(k).value=String(cfg[k]);return toast('请输入有效数字')}
     cfg[k]=value;settings();paint();store();
   };
-  $('title').oninput=()=>{label.title=$('title').value;cfg.templateTitles[cfg.template]=label.title;paint();store()};
-  $('title').onfocus=()=>{$('title').placeholder=`${templates[cfg.template]}标题`};
   $('clearLegacy').onclick=()=>{cfg.shiftDots=0; settings(); paint(); store();};
   $('zeroOffsets').onclick=()=>{cfg=centered(cfg,profile()); settings(); paint(); store(); toast('已清除额外偏移');};
   $('light').onchange=()=>{
@@ -262,13 +452,12 @@
     Object.assign(cfg,recommended); settings(); paint();
     if(store()) toast('已用标准 8 / 1 · 纸型和校准不变');
   };
-  $('resetSettings').onclick=()=>{
+  $('resetSettings').onclick=()=>confirmAction('还原打印参数','还原浓度、速度、缩放和间隙，并清除所有纸型校准。当前画布及尺寸不变。','还原',()=>{
+    const old={...profiles};
     for(const key of Object.keys(profiles)) delete profiles[key];
-    lastCalibration=null;
-    cfg={...defaults,alignedWith:'',templateTitles:{...cfg.templateTitles}};
-    label.title=cfg.templateTitles.cat; $('title').value=label.title;
-    copies=1; counts(); settings(); paint(); store(); toast('已还原打印参数和纸型校准');
-  };
+    if(!commitState({...cfg,...defaults})) {Object.assign(profiles,old);return;}
+    lastCalibration=null;copies=1;counts();settings();paint();toast('已还原打印参数和纸型校准');
+  });
   // A photo is ephemeral. A replacement, cancellation or panel close invalidates
   // any in-flight decoder result. Only four measured integers enter storage.
   function clearPhotoViews() {
@@ -309,7 +498,7 @@
     if(dual) cal.target($('calTargetB'),cfg.w,cfg.h,'B');
     $('calTargetB').hidden=!dual; $('calTarget').parentElement.classList.toggle('single',!dual);
     $('calStock').textContent=`${cfg.w} × ${cfg.h} mm`;
-    $('calDescription').textContent=dual?'A、B 各 1 张 · 不印资产资料':'仅识别旧版居中样张';
+    $('calDescription').textContent=dual?'A、B 各 1 张 · 不印画布内容':'仅识别旧版居中样张';
     $('calPrior').textContent=profile()?`本纸型：${summary(profile())}。重新校准不叠加。`:'先量白色贴纸，不含底纸和间隙。48 mm 是打印头最大宽度，不一定是纸宽。';
     $('calClear').hidden=!profile(); $('calUndo').hidden=lastCalibration?.key!==stock();
     photoControls();
@@ -521,7 +710,7 @@
   $('probe').onclick=()=>{
     if (status!=='ready') return deviceSheet();
     if (sending) return;
-    confirmAction('轻量试印 1 张',`仅印小字「P1」，${cfg.w} × ${cfg.h} mm，浓度 4、速度 1，不印资产内容。若曾突然关机，先确认微打能正常打印；再关机请停止使用。`,'试印 1 张',()=>{
+    confirmAction('轻量试印 1 张',`仅印小字「P1」，${cfg.w} × ${cfg.h} mm，浓度 4、速度 1，不印画布内容。若曾突然关机，先确认微打能正常打印；再关机请停止使用。`,'试印 1 张',()=>{
       if (status!=='ready'||sending) return toast('连接状态已变，请确认设备后再操作');
       sending=true; updatePrinter(); $('lastJob').open=true;
       post('probe',{w:cfg.w,h:cfg.h});
@@ -540,62 +729,60 @@
   $('applySize').onclick=()=>{
     const w=range(Number($('w').value),30,48,0),h=range(Number($('h').value),20,60,0);
     if (!w||!h) return toast('请输入整数：宽 30–48，高 20–60 mm');
-    cfg.w=w; cfg.h=h; alignStock(); settings(); paint(); store(); closeSheet();
+    if(w===cfg.w&&h===cfg.h) return closeSheet();
+    const previous=cfg;
+    cfg={...cfg,w,h,design:D.resize(cfg.design,w,h),loose:cfg.loose||!!cfg.design.items.length};
+    alignStock();
+    if(!store(true)) {cfg=previous;return;}
+    designer.open(cfg);settings();paint();closeSheet();toast('画布已适配纸张，已存模板不变');
   };
-  $('zoom').onclick=$('paper').onclick=()=>{
+  $('designPreview').onclick=$('zoom').onclick=$('paper').onclick=()=>{
+    flush();paint();
     $('full').src=$('label').toDataURL();
     $('dimensions').textContent=report.error||`${profile()?`预计纸面 ${$('label').width} × ${$('label').height} 点 · 导出与打印含补偿的原图 `:''}${cfg.w} × ${cfg.h} mm  ·  ${cfg.w*8} × ${cfg.h*8} 点  ·  203 DPI`;
     showSheet('preview','打印预览');
   };
   function output(action) {
+    flush();paint();
     if (report.error) return toast(report.error);
+    const filename=saved.find(s=>s.id===cfg.recordId)?.name||designs.find(s=>s.id===cfg.designId)?.name||'P1';
     const url=rawPage.toDataURL('image/png');
     if (!native) {
       if (action==='print') return toast('请在爪印工坊 Android 应用内连接 P1');
-      const link=make('a',''); link.download=`标签-${label.number}.png`; link.href=url; link.click(); return;
+      const link=make('a',''); link.download=`标签-${filename}.png`; link.href=url; link.click(); return;
     }
     if (action==='print') { sending=true; updatePrinter(); }
     const p=profile();
-    post(action,{...cfg,copies,shiftDots:p?0:cfg.shiftDots,corrected:!!p,calX:p?.x,calY:p?.y,number:label.number,png:url.split(',')[1]});
+    const {w,h,light,gap100,speed,density,contentScale,offsetX,offsetY}=cfg;
+    post(action,{w,h,light,gap100,speed,density,contentScale,offsetX,offsetY,copies,shiftDots:p?0:cfg.shiftDots,
+      corrected:!!p,calX:p?.x,calY:p?.y,...(action==='export'?{filename}:{}),png:url.split(',')[1]});
   }
   $('download').onclick=$('export').onclick=()=>output('export');
 
-  function record() {
-    if (report.error) return toast(report.error);
-    const existing=saved.findIndex(entry=>entry.label.number.trim()===label.number.trim());
-    if (existing<0 && saved.length>=100) return toast('标签夹已满，请先删除不需要的标签');
-    const save=()=>{
-      if (existing>=0) saved.splice(existing,1);
-      saved.unshift({label:{...label},cfg:{...cfg,templateTitles:{...cfg.templateTitles}}});
-      if (store()) toast('已保存到我的标签夹');
-    };
-    if (existing>=0) confirmAction('更新标签','已保存相同编号，是否用当前内容替换？','更新',save);
-    else save();
-  }
   function listRecords() {
-    const q=$('query').value.trim().toLowerCase();
-    const records=$('records'); records.textContent='';
-    saved.forEach((item,i)=>{
-      if (!Object.values(item.label).join(' ').toLowerCase().includes(q)) return;
-      const row=make('div','record'), load=make('button','load'), remove=make('button','remove');
-      load.append(make('strong','',item.label.name),make('small','',`${item.label.number} · ${item.cfg.w} × ${item.cfg.h} mm`));
-      load.onclick=()=>{
-        const apply=()=>{
-          label={...item.label}; cfg=config(item.cfg,label.title); alignStock(); copies=1; counts(); changeTab('edit'); fill(); window.scrollTo(0,0);
-        };
-        confirmAction('打开已存标签',`使用「${item.label.name}」的内容、尺寸和打印设置替换当前草稿？`,'打开',apply,openShelf);
-      };
-      remove.setAttribute('aria-label','删除 '+item.label.name); remove.append(icon('trash'));
-      remove.onclick=()=>confirmAction('删除标签',`从本机删除「${item.label.name}」？此操作无法撤销。`,'删除',()=>{
-        saved.splice(i,1); store(); openShelf();
-      },openShelf);
+    $('recordCount').textContent=`${saved.length} 份`;
+    const records=$('records');records.replaceChildren();
+    const rows=PawExchange.pager('recordPages',filtered(saved,'query'),recordPage,i=>{recordPage=i;listRecords();topOf('shelf');});
+    for(const item of rows) {
+      const {name}=item,c=item.cfg||item;
+      const row=make('div','record'),load=make('button','load'),remove=make('button','remove');
+      load.append(make('strong','',name),make('small','',`${c.w} × ${c.h} mm · ${item.count??c.design.items.length} 个元素`));
+      load.onclick=()=>confirmAction('打开已存标签',`使用「${name}」的内容、尺寸和打印设置替换当前草稿？`,'打开',()=>{
+        try {
+          const stored=shelf.load(item).cfg;
+          openDraft({...stored,design:D.copy(stored.design),recordId:item.id});
+        } catch (_) {toast('无法读取这个标签，草稿已保留');}
+      });
+      remove.setAttribute('aria-label','删除 '+name);remove.append(icon('trash'));
+      remove.onclick=()=>confirmAction('删除标签',`从本机删除「${name}」？此操作无法撤销。`,'删除',()=>{
+        const next=cfg.recordId===item.id?{...cfg,recordId:'',loose:true}:cfg;
+        if(commitState(next,designs,saved.filter(s=>s!==item))) listRecords();
+      });
       row.append(load,remove); records.append(row);
-    });
-    if (!records.children.length) records.append(make('p','empty',saved.length?'没有匹配的标签':'标签夹还是空的。编辑后点左下角「保存」。'));
+    }
+    if(!rows.length) records.append(make('p','empty',saved.length?'没有匹配的标签':'标签夹还是空的。编辑后点画布顶部的「保存」。'));
   }
-  function openShelf() { listRecords(); showSheet('shelf',`我的标签夹 · ${saved.length}`); }
-  $('query').oninput=listRecords; $('library').onclick=()=>{ $('query').value=''; openShelf(); };
-  $('save').onclick=record;
+  $('query').oninput=()=>{recordPage=0;listRecords();};
 
   function counts() {
     $('count').textContent=`${copies} 张`;
@@ -616,7 +803,7 @@
     $('calChoose').disabled=$('calOpen').disabled=sending;
     $('calClear').disabled=$('calUndo').disabled=sending;
     $('clearLogs').disabled=sending||!native;
-    $('print').querySelector('span').textContent=sending?'打印中…':'一键打印';
+    $('print').querySelector('span').textContent=sending?'打印中…':'确认打印';
     counts();
     if (sheet!=='devices') return;
     $('phoneSettings').hidden=online||!native;
@@ -645,23 +832,54 @@
   };
   all('[data-action]').forEach(el=>el.onclick=()=>{ closeSheet(); post(el.dataset.action); });
   $('print').onclick=()=>{
+    flush();paint();
     if (report.error) return toast(report.error);
     if (sending || status==='connecting') return;
     if (status!=='ready') return deviceSheet();
-    if (cfg.density>10) {
-      confirmAction('确认高浓度打印',`当前浓度为 ${cfg.density}。若出现过打印时突然关机，请取消，先开启轻印模式。`,'继续打印',()=>{
+    if (cfg.density>10||report.heavy) {
+      confirmAction(report.heavy?'确认大面积黑色打印':'确认高浓度打印',`当前浓度为 ${cfg.density}。${report.heavy?'建议减少黑色填充，先试印一张。':''}若出现过打印时突然关机，请取消，先开启轻印模式。`,'继续打印',()=>{
         if (status==='ready'&&!sending) output('print');
       });
     } else output('print');
   };
+  let updateBusy=false,updateTask=Date.now(),updateTag='';
+  $('autoUpdates').checked=autoUpdates;
+  $('autoUpdates').onchange=()=>{
+    const old=autoUpdates;autoUpdates=$('autoUpdates').checked;
+    if(!store(true)) {autoUpdates=old;$('autoUpdates').checked=old;}
+  };
+  function checkUpdates() {
+    if(!native) return toast('请在 Android 版中检查更新');
+    if(updateBusy) return;
+    updateBusy=$('checkUpdates').disabled=true;
+    $('updateStatus').textContent='正在查询 GitHub 版本标签…';
+    post('checkUpdates',{request:++updateTask});
+  }
+  function updateReply(evt) {
+    if(!updateBusy||evt.request!==updateTask) return;
+    updateBusy=$('checkUpdates').disabled=false;
+    if(evt.current) $('version').textContent='v'+evt.current;
+    $('updateStatus').textContent=evt.message;
+    if(evt.error) return;
+    updateTag=evt.newer?evt.tag:'';
+    $('newVersion').hidden=!updateTag;
+    $('viewUpdate').textContent=`发现新版本 ${updateTag} · 查看版本  ›`;
+  }
+  $('checkUpdates').onclick=checkUpdates;
+  $('dismissUpdate').onclick=()=>{$('newVersion').hidden=true;};
+  $('repo').onclick=()=>native?post('openRepo'):window.open($('repo').textContent,'_blank','noopener');
+  $('viewUpdate').onclick=$('versions').onclick=()=>native?post('openVersions',{tag:updateTag}):window.open($('repo').textContent+'/tags','_blank','noopener');
   window.pawEvent=evt=>{
+    if(evt.type==='templateFile') return exchange.reply(evt);
+    if(evt.type==='updates') return updateReply(evt);
+    if(evt.type==='artwork') return designer.artwork(evt);
     if(evt.type==='calibrationPhoto') {
       if(sheet!=='calPanel'||!pendingPhoto||evt.request!==pendingPhoto.id||pendingPhoto.decoding) return;
       if(!evt.jpeg) return photoFailed(evt.error||'没有选择照片');
       analysePhoto('data:image/jpeg;base64,'+evt.jpeg,evt.request);
     } else if (evt.type==='logs' && sheet==='logPanel') {
       $('recordLog').checked=evt.enabled;
-      $('logHelp').textContent=(evt.enabled?'记录中。':'记录已暂停，已有日志保留。')+'仅存本机，最多约 384 KB。不记录资产、二维码和设备标识。';
+      $('logHelp').textContent=(evt.enabled?'记录中。':'记录已暂停，已有日志保留。')+'仅存本机，最多约 384 KB。不记录画布、二维码和设备标识。';
       $('logText').textContent=evt.text||'暂无记录。';
       $('logText').scrollTop=$('logText').scrollHeight;
       $('exportLogs').disabled=!evt.text;
@@ -707,7 +925,7 @@
         const backToCal=resumeCal && sheet==='devices';
         if (sheet==='devices') closeSheet();
         if(backToCal) openCal();
-        if(!backToCal) toast('已连接 P1，点「一键打印」即可出纸');
+        if(!backToCal) toast('已连接 P1，请在打印页确认出纸');
       }
       updatePrinter();
     } else if (evt.type==='progress' && sending && !calJob && copies>1) {
@@ -742,7 +960,10 @@
       updatePrinter();
     } else if (evt.type==='notice') toast(evt.message);
   };
-  fill(); counts(); changeTab('edit'); post('sync');
+  designer.open(cfg);settings();paint();store();updatePrinter();changeTab('edit');post('sync');
+  if(autoUpdates&&native) checkUpdates();
   if (native && typeof native.lastTrace==='function') showTrace(native.lastTrace());
   if (initial.cfg && initial.cfg.light===undefined && initial.cfg.density>6) toast('升级已开启轻印模式，旧标签浓度已调至 6 以内');
+  // Do not keep a second copy of the migrated shelf or draft in memory.
+  for(const key of Object.keys(initial)) delete initial[key];
 })();

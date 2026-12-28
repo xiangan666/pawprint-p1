@@ -5,12 +5,22 @@
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#fffaf4">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' 'unsafe-inline' file:; img-src 'self' data: file:; connect-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
-  <title>爪印工坊 · P1 资产标签</title>
+  <title>爪印工坊 · 自由标签打印</title>
   <link rel="stylesheet" href="studio.css">
+  <link rel="stylesheet" href="designer.css">
   <script defer src="lib/qrcode.js"></script>
   <script defer src="lib/JsBarcode.code128.min.js"></script>
   <script defer src="calibration.js"></script>
   <script defer src="label.js"></script>
+  <script defer src="art.js"></script>
+  <script defer src="design.js"></script>
+  <script defer src="portable.js"></script>
+  <script defer src="shelf.js"></script>
+  <script defer src="exchange.js"></script>
+  <script defer src="presets.js"></script>
+  <script defer src="raster.js"></script>
+  <script defer src="inspector.js"></script>
+  <script defer src="designer.js"></script>
   <script defer src="studio.js"></script>
 </head>
 <body>
@@ -40,45 +50,64 @@
 <header>
   <div class="brand"><span><svg><use href="#paw"/></svg></span><h1>爪印工坊</h1></div>
   <button class="connection" id="device"><svg><use href="#bt"/></svg><span>连接 P1</span></button>
-  <button class="round" id="library" aria-label="我的标签夹"><svg><use href="#folder"/></svg></button>
+  <div id="editActions">
+    <button class="round" id="newLabel" aria-label="新建空白画布"><svg><use href="#plus"/></svg></button>
+    <button id="save" aria-label="保存标签或模板"><svg><use href="#bookmark"/></svg>保存</button>
+  </div>
 </header>
+<aside id="newVersion" hidden><button id="viewUpdate"></button><button id="dismissUpdate" aria-label="暂不查看"><svg><use href="#x"/></svg></button></aside>
 <main>
-  <section class="stage" aria-label="热敏标签实时预览">
-    <button class="size" id="size"><span></span><svg><use href="#down"/></svg></button>
-    <button class="round zoom" id="zoom" aria-label="放大预览与导出"><svg><use href="#expand"/></svg></button>
-    <svg class="spark s1"><use href="#star"/></svg><svg class="spark s2"><use href="#star"/></svg>
-    <svg class="foot f1"><use href="#paw"/></svg><svg class="foot f2"><use href="#paw"/></svg>
-    <svg class="swirl" viewBox="0 0 45 84"><path d="M46 2C13 5 6 33 19 36C39 40 25 13 11 27Q-1 40 20 56Q33 68 21 79"/><path d="m15 71 5 9 10-3"/></svg>
-    <div class="machine">
-      <img src="peach.svg" alt="趴在粉色打印机上的小橘猫" draggable="false">
-      <button class="paper" id="paper" aria-label="查看标签大图"><canvas id="label"></canvas></button>
+  <section class="panel" id="styles" data-page="styles" aria-label="模板库" hidden>
+    <div class="panel-head"><h2>模板库</h2><button id="designSave"><svg><use href="#bookmark"/></svg>存为模板</button></div>
+    <div class="panel-body">
+      <div class="tools">
+        <button id="blankCanvas"><svg><use href="#plus"/></svg>空白画布</button>
+        <button id="importTemplate"><svg><use href="#folder"/></svg>导入模板 / 多选</button>
+      </div>
+      <input id="templateFile" type="file" multiple hidden>
+      <div class="design-heading"><strong>我的模板 <small id="designCount"></small></strong><button id="batchMode" hidden>批量导出</button></div>
+      <input type="search" id="templateSearch" placeholder="搜索我的模板" aria-label="搜索我的模板" hidden>
+      <div class="batch-tools" id="batchTools" hidden><button id="selectAll">全选</button><span id="batchStatus"></span><button id="batchExport">导出选中</button></div>
+      <div id="designList"></div>
+      <div class="pager" id="templatePages" hidden></div>
+      <div class="design-heading"><strong>日常精选</strong><small>点击套用，每个元素都能改</small></div>
+      <div class="templates" id="templates"></div>
+      <div class="design-heading"><strong>经典工牌与档案</strong><small>保留旧版样式</small></div>
+      <div class="templates" id="classic"></div>
+      <p class="hint">套用后编辑的是副本。保存为新模板或主动更新时，才会写入模板库。</p>
     </div>
   </section>
-  <section class="workbench">
-    <nav aria-label="编辑工具">
-      <button data-tab="edit" aria-pressed="true"><svg><use href="#ic-edit"/></svg>编辑内容</button>
-      <button data-tab="styles"><svg><use href="#layout"/></svg>标签样式</button>
-      <button data-tab="settings"><svg><use href="#tune"/></svg>打印设置</button>
-    </nav>
-    <div id="warning" role="status" hidden></div>
-    <div class="panel" id="edit">
-      <div class="fields">
-        <label class="wide">资产名称 <b>*</b><input id="name" maxlength="36" placeholder="例如：无线机械键盘" autocomplete="off" enterkeyhint="next"></label>
-        <div class="wide serial"><label for="number">资产编号 <b>*</b></label><input id="number" maxlength="36" placeholder="例如：ZC-2026-001" autocomplete="off" spellcheck="false" enterkeyhint="next"><button id="advance">编号 +1</button></div>
-        <label>使用部门<input id="dept" maxlength="24" placeholder="选填" autocomplete="off"></label>
-        <label>保管人<input id="owner" maxlength="20" placeholder="选填" autocomplete="off"></label>
-        <label>存放位置<input id="place" maxlength="32" placeholder="选填" autocomplete="off"></label>
-        <label>模板标题<input id="title" maxlength="24" placeholder="固定资产" autocomplete="off"></label>
-        <label class="wide" id="qrField">二维码内容 <small>留空时使用资产编号</small><input id="code" maxlength="160" placeholder="可填资产详情网址或自定义文字" autocomplete="off" spellcheck="false"></label>
-        <p class="wide hint" id="barNote" hidden>条形码使用资产编号，请填写英文、数字或英文符号。</p>
+  <section class="panel" id="printPage" data-page="print" aria-label="打印标签" hidden>
+    <div class="panel-head"><h2>打印预览</h2><button id="zoom"><svg><use href="#expand"/></svg>查看大图</button></div>
+    <div class="panel-body">
+      <div class="stage" aria-label="热敏标签实时预览">
+        <svg class="spark s1"><use href="#star"/></svg><svg class="spark s2"><use href="#star"/></svg>
+        <svg class="foot f1"><use href="#paw"/></svg><svg class="foot f2"><use href="#paw"/></svg>
+        <svg class="swirl" viewBox="0 0 45 84"><path d="M46 2C13 5 6 33 19 36C39 40 25 13 11 27Q-1 40 20 56Q33 68 21 79"/><path d="m15 71 5 9 10-3"/></svg>
+        <div class="machine">
+          <img src="peach.svg" alt="趴在粉色打印机上的小橘猫" draggable="false">
+          <button class="paper" id="paper" aria-label="查看标签大图"><canvas id="label"></canvas></button>
+        </div>
       </div>
-      <div class="links"><button id="newLabel"><svg><use href="#plus"/></svg>新建标签</button><button id="example"><svg><use href="#reset"/></svg>载入示例</button></div>
+      <div id="warning" role="status" hidden></div>
+      <button class="row" id="printOptions"><strong id="printStock"></strong><span id="printQuality"></span><svg><use href="#next"/></svg></button>
+      <div class="row"><strong>打印份数</strong><div class="copies"><button id="less" aria-label="减少张数"><svg><use href="#minus"/></svg></button><output id="count">1 张</output><button id="more" aria-label="增加张数"><svg><use href="#plus"/></svg></button></div></div>
+      <button id="print" class="primary"><svg><use href="#ic-print"/></svg><span>打印</span></button>
+      <button class="log-link" id="export"><svg><use href="#ic-export"/></svg>保存为 PNG 图片</button>
     </div>
-    <div class="panel" id="styles" hidden>
-      <div class="templates" id="templates"></div>
-      <p class="hint">仅纸面上的黑白内容会打印。选择样式不会改动资产资料。</p>
+  </section>
+  <section class="panel" id="shelf" data-page="shelf" aria-label="标签夹" hidden>
+    <div class="panel-head"><h2>我的标签夹 <small id="recordCount"></small></h2><button id="recordSave"><svg><use href="#bookmark"/></svg>保存画布</button></div>
+    <div class="panel-body">
+      <input type="search" placeholder="搜索作品名、文字、码内容或共享字段" aria-label="搜索标签" id="query">
+      <div id="records"></div>
+      <div class="pager" id="recordPages" hidden></div>
+      <p class="hint">点击标签可重新编辑。作品仅保存在本机，清除应用数据会移除全部记录。</p>
     </div>
-    <div class="panel" id="settings" hidden>
+  </section>
+  <section class="panel" id="settings" data-page="settings" aria-label="打印设置" hidden>
+    <div class="panel-head"><h2>设置</h2><button id="settingsPreview"><svg><use href="#expand"/></svg>打印预览</button></div>
+    <div class="panel-body settings-body">
       <button class="cal-entry" id="calOpen"><svg><use href="#expand"/></svg><span><strong>拍照自动校准</strong><small id="calSummary">双张精校 · 自动识别 A / B</small></span><svg><use href="#next"/></svg></button>
       <div class="tools">
         <button id="probe"><svg><use href="#ic-print"/></svg>轻量试印</button>
@@ -95,15 +124,56 @@
       <div class="fields position"><label>整体缩放 · %<input id="contentScale" type="number" inputmode="decimal" min="65" max="135" step="any" value="100"></label><button class="home-pos" id="zeroOffsets">位置归零</button></div>
       <div class="fields"><label>内容左右位置 · mm<input id="offsetX" type="number" inputmode="decimal" step="any" value="0"></label><label>内容上下位置 · mm<input id="offsetY" type="number" inputmode="decimal" step="any" value="0"></label></div>
       <p class="hint">正数向右、向下，负数向左、向上。位置归零保留校准。缩放 65%–135%。还原全部参数会清除所有纸型的校准。</p>
-      <div class="links"><button id="resetSettings"><svg><use href="#reset"/></svg>还原全部参数</button><button id="export"><svg><use href="#ic-export"/></svg>导出 PNG</button></div>
+      <div class="links"><button id="resetSettings"><svg><use href="#reset"/></svg>还原全部参数</button></div>
+      <section class="about" aria-label="关于爪印工坊">
+        <div class="row"><strong>关于爪印工坊</strong><span id="version">v1.1.0</span></div>
+        <p>作者：相安<br>邮箱：3199912548@qq.com</p>
+        <button id="repo">https://github.com/xiangan666/pawprint-p1<svg><use href="#next"/></svg></button>
+        <label class="row switch"><strong>自动检查更新</strong><span>每次启动时</span><input id="autoUpdates" type="checkbox" checked></label>
+        <p class="hint">仅查询 GitHub 的公开版本标签，不发送作品或打印机资料。不会自动下载安装。</p>
+        <p id="updateStatus" class="hint" role="status"></p>
+        <div class="tools"><button id="checkUpdates">检查更新</button><button id="versions">查看版本</button></div>
+      </section>
     </div>
   </section>
+<section id="designer" data-page="edit" aria-label="自由画布">
+  <div class="d-stage">
+    <div class="d-info">
+      <button class="size" id="size"><span></span><svg><use href="#down"/></svg></button>
+      <span id="designMeta"></span>
+      <button id="undo" aria-label="撤销"><svg><use href="#reset"/></svg></button>
+      <button id="redo" aria-label="重做"><svg><use href="#reset"/></svg></button>
+      <button id="designPreview"><svg><use href="#expand"/></svg>预览</button>
+    </div>
+    <div id="viewport">
+      <div id="desk"><div id="board">
+        <canvas id="artboard" aria-label="标签设计区，点选元素，拖动排版"></canvas>
+        <div id="gridLines" hidden></div><div id="guideX" hidden></div><div id="guideY" hidden></div>
+        <div id="emptyBoard"><svg><use href="#paw"/></svg><strong>自由画布</strong><small>添加元素，或从模板开始</small></div>
+        <div id="selection" hidden><span id="resizeGrip" role="img" aria-label="拖动缩放"></span></div>
+      </div></div>
+    </div>
+    <div id="designStatus" role="status" hidden></div>
+    <div id="storeWarning" role="alert" hidden>草稿未能保存，请先导出或清理本机空间</div>
+    <div class="d-tools">
+      <button id="shrink" aria-label="缩小视图"><svg><use href="#minus"/></svg></button><button id="fitView" aria-label="适合窗口">100%</button><button id="enlarge" aria-label="放大视图"><svg><use href="#plus"/></svg></button>
+      <button id="multiSelect">多选</button><button id="pan">平移</button><button id="grid">网格</button><button id="snap">吸附</button><button id="clearBoard">清空</button>
+    </div>
+  </div>
+  <div class="d-inspector">
+    <nav aria-label="画布工具"><button data-pane="add"><svg><use href="#plus"/></svg>元素</button><button data-pane="props">属性</button><button data-pane="move">排版</button><button data-pane="layers">图层</button></nav>
+    <div id="inspector"></div>
+    <input id="artFile" type="file" accept="image/jpeg,image/png,image/webp" hidden>
+  </div>
+</section>
 </main>
-<div class="bar-wrap"><footer>
-  <button id="save" aria-label="保存到标签夹"><svg><use href="#bookmark"/></svg>保存</button>
-  <div class="copies"><button id="less" aria-label="减少张数"><svg><use href="#minus"/></svg></button><output id="count">1 张</output><button id="more" aria-label="增加张数"><svg><use href="#plus"/></svg></button></div>
-  <button id="print" class="primary"><svg><use href="#ic-print"/></svg><span>一键打印</span></button>
-</footer></div>
+<footer><nav id="tabs" aria-label="主导航">
+  <button data-tab="edit" aria-current="page"><svg><use href="#ic-edit"/></svg>画布</button>
+  <button id="templatesOpen" data-tab="styles"><svg><use href="#layout"/></svg>模板</button>
+  <button id="printOpen" data-tab="print"><svg><use href="#ic-print"/></svg>打印</button>
+  <button id="library" data-tab="shelf"><svg><use href="#folder"/></svg>标签夹</button>
+  <button id="settingsOpen" data-tab="settings"><svg><use href="#tune"/></svg>设置</button>
+</nav></footer>
 <div id="backdrop" hidden>
   <section class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
     <div class="sheetHead"><h2 id="sheetTitle"></h2><button id="close" class="round" aria-label="关闭"><svg><use href="#x"/></svg></button></div>
@@ -117,7 +187,7 @@
     </div>
     <div class="sheetBody" id="logPanel" hidden>
       <label class="row switch"><strong>在本机记录详细日志</strong><input id="recordLog" type="checkbox" checked></label>
-      <p class="hint" id="logHelp">最多保留约 384 KB。记录时间、连接、参数和回执，不含资产资料、二维码或蓝牙地址。</p>
+      <p class="hint" id="logHelp">最多保留约 384 KB。记录时间、连接、参数和回执，不含标签内容、图片或蓝牙地址。</p>
       <pre id="logText" tabindex="0" aria-label="最近的维护日志"></pre>
       <div class="links"><button id="clearLogs"><svg><use href="#trash"/></svg>清空记录</button><button id="refreshLogs"><svg><use href="#reset"/></svg>刷新</button></div>
       <button class="primary" id="exportLogs"><svg><use href="#ic-export"/></svg>导出完整日志 TXT</button>
@@ -169,10 +239,22 @@
       <p class="hint" id="dimensions"></p>
       <button class="primary" id="download"><svg><use href="#ic-export"/></svg>保存 PNG 图片</button>
     </div>
-    <div class="sheetBody" id="shelf" hidden>
-      <input type="search" placeholder="搜索名称、编号、部门或保管人" aria-label="搜索标签" id="query">
-      <div id="records"></div>
-      <p class="hint">保存在本机，最多 100 条。点击标签可重新编辑，清除应用数据将移除全部记录。</p>
+    <div class="sheetBody" id="designForm" hidden>
+      <div id="saveModes" class="cal-options" role="group" aria-label="保存到"><button id="saveRecord">我的标签夹</button><button id="saveTemplate">我的模板</button></div>
+      <canvas id="importPreview" hidden></canvas>
+      <label><span id="nameLabel">模板名称</span><input id="designName" placeholder="给作品起个名字" maxlength="30" autocomplete="off"></label>
+      <p class="hint" id="designHelp"></p>
+      <div class="pair"><button id="designOther">另存一份</button><button id="designSubmit" class="primary">保存模板</button></div>
+      <button class="log-link" id="exportDraft"><svg><use href="#ic-export"/></svg>直接导出可编辑模板</button>
+    </div>
+    <div class="sheetBody" id="batchForm" hidden>
+      <p class="hint" id="batchHelp"></p>
+      <details id="invalidFiles" hidden><summary></summary><pre></pre></details>
+      <canvas id="batchPreview" aria-label="模板预览"></canvas>
+      <p class="hint" id="batchInfo"></p>
+      <div class="batch-tools"><button id="importAll">全选</button><span id="importCount"></span></div>
+      <div id="importList"></div><div id="importPages" class="pager" hidden></div>
+      <button id="importSubmit" class="primary">导入选中模板</button>
     </div>
     <div class="sheetBody" id="confirm" hidden>
       <p id="question"></p>
