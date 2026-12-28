@@ -34,10 +34,15 @@ if [[ ! -e "$keydir/app.p12" && ! -e "$keydir/key.pass" ]]; then
   keytool -genkeypair -alias pawprint -dname 'CN=PawPrint P1' -keyalg RSA -keysize 3072 -validity 10000 \
     -keystore "$keydir/app.p12" -storetype PKCS12 -storepass:file "$keydir/key.pass" -noprompt
 fi
-apk=build/PawPrint-P1-v1.0.3.apk
+apk=build/PawPrint-P1-v1.0.5.apk
 apksigner sign --ks "$keydir/app.p12" --ks-key-alias pawprint --ks-pass "file:$keydir/key.pass" \
   --v4-signing-enabled false --out "$apk" "$tmp/aligned.apk"
 zipalign -c 4 "$apk"
 apksigner verify --verbose --print-certs "$apk"
 python3 tests/package.py "$apk"
 sha256sum "$apk"
+python3 - "$apk" <<'PY'
+import hashlib, pathlib, sys
+p = pathlib.Path(sys.argv[1])
+p.with_suffix('.apk.sha256').write_text(hashlib.sha256(p.read_bytes()).hexdigest()+'  '+p.name+'\n')
+PY

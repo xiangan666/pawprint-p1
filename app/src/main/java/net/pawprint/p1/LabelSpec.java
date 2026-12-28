@@ -14,6 +14,10 @@ final class LabelSpec {
         return new LabelSpec(w, h, 1, 4, 1, 0, 0, true, true);
     }
 
+    static LabelSpec target(int w, int h, int gap100) {
+        return new LabelSpec(w, h, 1, 6, 1, gap100, 0, true, false);
+    }
+
     LabelSpec(int w, int h, int copies, int density, int speed, int gap100, int shiftDots, boolean light) {
         this(w, h, copies, density, speed, gap100, shiftDots, light, false);
     }

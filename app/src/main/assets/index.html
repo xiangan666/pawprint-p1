@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="studio.css">
   <script defer src="lib/qrcode.js"></script>
   <script defer src="lib/JsBarcode.code128.min.js"></script>
+  <script defer src="calibration.js"></script>
   <script defer src="label.js"></script>
   <script defer src="studio.js"></script>
 </head>
@@ -78,20 +79,22 @@
       <p class="hint">仅纸面上的黑白内容会打印。选择样式不会改动资产资料。</p>
     </div>
     <div class="panel" id="settings" hidden>
+      <button class="cal-entry" id="calOpen"><svg><use href="#expand"/></svg><span><strong>拍照自动校准</strong><small id="calSummary">双张精校 · 自动识别 A / B</small></span><svg><use href="#next"/></svg></button>
       <div class="tools">
         <button id="probe"><svg><use href="#ic-print"/></svg>轻量试印</button>
         <button id="logButton"><svg><use href="#ic-export"/></svg>打印日志</button>
       </div>
-      <label class="row switch"><strong>轻印模式</strong><span>虚线边框 · 浓度 ≤ 6</span><input type="checkbox" id="light" checked></label>
+      <div class="row quality"><strong id="qualitySummary"></strong><button id="recommend">用推荐参数</button></div>
+      <label class="row switch"><strong>轻印模式</strong><span>分段边框 · 浓度 ≤ 6</span><input type="checkbox" id="light"></label>
       <details id="lastJob" hidden><summary>上次打印回执</summary><pre id="receipt"></pre></details>
       <button class="row" id="paperSettings"><strong>标签尺寸</strong><span></span><svg><use href="#next"/></svg></button>
       <div class="row"><strong>不干胶间隙</strong><select id="gap100" aria-label="不干胶间隙"></select></div>
       <div class="range"><label for="density">打印浓度</label><output id="densityValue"></output><input id="density" type="range" min="1" max="15"></div>
       <div class="range"><label for="speed">打印速度</label><output id="speedValue"></output><input id="speed" type="range" min="1" max="5"></div>
-      <div class="range"><label for="shiftDots">左右微调</label><output id="shiftDotsValue"></output><input id="shiftDots" type="range" min="-24" max="24" step="2"></div>
-      <div class="fields"><label>整体缩放 · %<input id="contentScale" type="number" inputmode="decimal" min="65" max="135" step="any" value="100"></label></div>
+      <div class="links" id="legacyShift" hidden><small id="shiftDotsValue"></small><button id="clearLegacy">取消旧偏移</button></div>
+      <div class="fields position"><label>整体缩放 · %<input id="contentScale" type="number" inputmode="decimal" min="65" max="135" step="any" value="100"></label><button class="home-pos" id="zeroOffsets">位置归零</button></div>
       <div class="fields"><label>内容左右位置 · mm<input id="offsetX" type="number" inputmode="decimal" step="any" value="0"></label><label>内容上下位置 · mm<input id="offsetY" type="number" inputmode="decimal" step="any" value="0"></label></div>
-      <p class="hint">标题按模板分别保存，可逐个修改。位置输入支持正负小数且不设范围；画布以外的内容会自然裁切。整体缩放支持 65%–135%。</p>
+      <p class="hint">正数向右、向下，负数向左、向上。位置归零保留校准。缩放 65%–135%。还原全部参数会清除所有纸型的校准。</p>
       <div class="links"><button id="resetSettings"><svg><use href="#reset"/></svg>还原全部参数</button><button id="export"><svg><use href="#ic-export"/></svg>导出 PNG</button></div>
     </div>
   </section>
@@ -118,6 +121,41 @@
       <pre id="logText" tabindex="0" aria-label="最近的维护日志"></pre>
       <div class="links"><button id="clearLogs"><svg><use href="#trash"/></svg>清空记录</button><button id="refreshLogs"><svg><use href="#reset"/></svg>刷新</button></div>
       <button class="primary" id="exportLogs"><svg><use href="#ic-export"/></svg>导出完整日志 TXT</button>
+    </div>
+    <div class="sheetBody" id="calPanel" hidden>
+      <div id="calSetup">
+        <div class="cal-options" role="group" aria-label="校准方式">
+          <button id="calDual" aria-pressed="true">双张精校</button><button id="calSingle" aria-pressed="false">兼容旧单张</button>
+        </div>
+        <div class="cal-intro"><div class="cal-samples"><canvas id="calTarget" aria-label="校准样张示意"></canvas><canvas id="calTargetB" aria-label="B 样张示意"></canvas></div><div><b id="calStock"></b><p id="calDescription"></p></div></div>
+        <p class="hint" id="calPrior"></p>
+        <button id="calPrint" class="primary">打印 A、B 两张样张</button>
+        <p class="hint">把白贴纸贴平在深色哑光面上。每张单独拍一张照片，正对纸面，四边留出一圈背景，拍清方块、点列和十字。</p>
+        <button class="cal-secondary" id="calChoose">选择第 1 张照片 · A 或 B</button>
+        <input type="file" id="calFile" accept="image/jpeg,image/png,image/webp" hidden>
+        <p id="calStatus" class="hint" role="status"></p>
+        <div class="links" id="calManage"><button id="calUndo" hidden>撤销上次校准</button><button id="calClear" hidden>移除此纸型校准</button></div>
+      </div>
+      <div id="calReview" hidden>
+        <div class="cal-options" id="calPages" role="group" aria-label="核对两张校准照片">
+          <button id="calA">查看 A</button><button id="calB">查看 B</button>
+        </div>
+        <div class="cal-filter"><strong id="calRecommendation"></strong>
+          <div role="group" aria-label="对照照片，不改变测量结果">
+            <button id="calOriginal" aria-controls="calPhoto">原图</button>
+            <button id="calEnhanced" aria-controls="calScan">增强</button>
+          </div>
+        </div>
+        <canvas id="calPhoto" aria-label="原图上的纸边及定位标记"></canvas>
+        <canvas id="calScan" aria-label="增强图上的纸边及定位标记" hidden></canvas>
+        <p class="cal-legend"><span>绿色 · 纸边与中心</span><span>粉色 · 实印靶心</span></p>
+        <div class="cal-measure"><div>左右补偿<b id="calX"></b></div><div>上下补偿<b id="calY"></b></div></div>
+        <p class="hint" id="calInfo"></p>
+        <canvas id="calAfter" aria-label="校准后预计纸面"></canvas>
+        <p id="calEffect" class="hint"></p>
+        <div class="pair"><button id="calAgain">重新选图</button><button class="primary" id="calApply" disabled>应用校准</button></div>
+      </div>
+      <button class="log-link" id="calRestart" hidden>清空本次选图，重新开始</button>
     </div>
     <div class="sheetBody" id="sizes" hidden>
       <p class="hint">量一张标签的宽和高，不含底纸与间隙。48 mm 是打印头的最大宽度。</p>

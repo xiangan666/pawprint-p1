@@ -37,12 +37,12 @@
     q.addData(value, /^[0-9A-Z $%*+./:\-]+$/.test(value) ? 'Alphanumeric' : 'Byte');
     q.make();
     const n = q.getModuleCount(), scale = Math.floor(side/(n+8));
-    if (scale < 2) throw new Error('二维码过密，请缩短内容或增大纸张');
+    if (scale < 2) throw new Error('二维码过密，请缩短内容、提高缩放比例或增大纸张');
     const startX = round(x+(side-scale*n)/2), startY = round(y+(side-scale*n)/2);
     for (let r=0; r<n; r++) for (let col=0; col<n; col++) {
       if (q.isDark(r,col)) c.fillRect(startX+col*scale,startY+r*scale,scale,scale);
     }
-    return scale;
+    return {x:startX-4*scale,y:startY-4*scale,w:(n+8)*scale,h:(n+8)*scale,unit:scale};
   }
 
   function barcode(c, number, x, y, w, h) {
@@ -50,21 +50,27 @@
     const bars = document.createElement('canvas');
     JsBarcode(bars, number, {format:'CODE128',width:1,height:h,displayValue:false,margin:0});
     const unit = Math.floor(w/(bars.width+20));
-    if (unit < 1) throw new Error('编号过长，条码放不下，请改用二维码');
+    if (unit < 1) throw new Error('条码放不下，请缩短编号、提高缩放比例或改用二维码');
     c.imageSmoothingEnabled=false;
-    c.drawImage(bars,round(x+(w-bars.width*unit)/2),round(y),bars.width*unit,h);
-    return unit;
+    const start=round(x+(w-bars.width*unit)/2);
+    c.drawImage(bars,start,round(y),bars.width*unit,h);
+    return {x:start-10*unit,y:round(y),w:(bars.width+20)*unit,h,unit};
   }
 
   function render(canvas, label, cfg) {
-    const W=canvas.width=cfg.w*8, H=canvas.height=cfg.h*8;
+    const pageW=canvas.width=cfg.w*8, pageH=canvas.height=cfg.h*8;
+    const area=PawCalibration.geometry(cfg.w,cfg.h,cfg.calibration);
+    const W=area.width,H=area.height;
     const c=canvas.getContext('2d',{willReadFrequently:true});
-    const layer=document.createElement('canvas'); layer.width=W; layer.height=H;
-    const ink=layer.getContext('2d',{willReadFrequently:true});
-    ink.fillStyle='black'; ink.strokeStyle='black';
     const scale=Math.max(.65,Math.min(1.35,Number(cfg.contentScale||1)));
-    const dx=Number(cfg.offsetX||0)*8, dy=Number(cfg.offsetY||0)*8;
-    c.fillStyle='white'; c.fillRect(0,0,W,H);
+    const layer=document.createElement('canvas'); layer.width=round(W*scale); layer.height=round(H*scale);
+    const ink=layer.getContext('2d',{willReadFrequently:true});
+    // Scale paths and text BEFORE rasterization. Codes are drawn directly in
+    // destination dots: resampling a 1-dot Code 128 bar can erase it entirely.
+    ink.scale(scale,scale);
+    ink.fillStyle='black'; ink.strokeStyle='black';
+    const dx=round(Number(cfg.offsetX||0)*8), dy=round(Number(cfg.offsetY||0)*8);
+    c.fillStyle='white'; c.fillRect(0,0,pageW,pageH);
     const warnings=new Set();
     const data = Object.fromEntries(Object.entries(label).map(([k,v])=>[k,String(v).trim()]));
     const {name,number,dept,owner,place,code,title}=data;
@@ -75,42 +81,70 @@
     const errors=[];
     if (!name || !number) errors.push('请填写资产名称和编号');
 
-    function line(x1,y1,x2,y2,dash=[]) {
-      // Break only decorative horizontal rules, never barcode/QR modules.
-      if (cfg.light && y1===y2 && Math.abs(x2-x1)>W/3) dash=[3,6];
-      ink.setLineDash(dash); ink.lineWidth=2; ink.beginPath(); ink.moveTo(round(x1),round(y1));
-      ink.lineTo(round(x2),round(y2)); ink.stroke(); ink.setLineDash([]);
+    let symbol;
+    // Two interleaved rows of short marks, laid out in whole head dots. Every
+    // column is covered; a single scan line never has to heat the entire rule.
+    function band(left,right,y,depth,flipped=false) {
+      const width=right-left, overlap=cfg.light?0:1;
+      const count=2*Math.floor(width/(cfg.light?12:16))+1;
+      for(let i=0;i<count;i++) {
+        const a=round(i*width/count),b=round((i+1)*width/count);
+        const start=Math.max(0,a-overlap),end=Math.min(width,b+overlap);
+        ink.fillRect(left+start,y+((i%2===0)!==flipped?-depth:0),end-start,depth);
+      }
+    }
+    function line(x1,y1,x2,y2) {
+      ink.save(); ink.resetTransform();
+      if(y1===y2) band(round(x1*scale),round(x2*scale),round(y1*scale),S*scale>=.82?2:1);
+      else ink.fillRect(round(x1*scale)-1,round(y1*scale),2,round((y2-y1)*scale));
+      ink.restore();
+    }
+    function frame() {
+      const inset=round((m-3)*scale),r=Math.max(3,round((T==='cat'?14*S:4)*scale));
+      const w=layer.width,h=layer.height,x=inset+r;
+      ink.save(); ink.resetTransform();
+      band(x,w-x,inset,2); band(x,w-x,h-inset,2,true);
+      // Keep the two short sides and their corner arcs solid and symmetric.
+      ink.beginPath(); ink.rect(0,0,x+1,h); ink.rect(w-x-1,0,x+1,h); ink.clip();
+      ink.lineWidth=cfg.light||S*scale<.8?2:3;
+      path(ink,inset,inset,w-2*inset,h-2*inset,r); ink.stroke();
+      ink.restore();
     }
     function text(str,x,cy,w,px,bold=500,align='left',face=sans) {
       if (!str || w<1) return;
       let size=Math.max(10,Math.floor(px));
-      const font=()=>{ink.font=`${bold} ${size}px ${face}`;}; font();
+      const weight=Math.max(cfg.light?650:700,bold);
+      const font=()=>{ink.font=`${weight} ${size}px ${face}`;}; font();
       while (size>11 && ink.measureText(str).width>w) { size--; font(); }
       const ratio=w/Math.max(1,ink.measureText(str).width);
       if (ratio<.78) errors.push('文字太长，请精简内容或选择更大的标签');
       else if (size<13 || ratio<.92) warnings.add('小字较细，建议先试印一张');
       ink.textBaseline='middle'; ink.textAlign=align;
-      ink.fillText(str,round(x),round(cy+size*.035),Math.floor(w));
+      const tx=round(x),ty=round(cy+size*.035),mw=Math.floor(w);
+      ink.fillText(str,tx,ty,mw);
+      // Strengthen glyphs only, without dilating the final bitmap or touching codes.
+      if (size>=13) {
+        ink.save(); ink.lineJoin='round'; ink.lineWidth=cfg.light?.22:.35;
+        ink.strokeText(str,tx,ty,mw); ink.restore();
+      }
     }
     function qrAt(x,y,side) {
-      try { qr(ink,code||number||'P1',x,y,side); }
-      catch (e) { errors.push(e.message||'二维码内容过长'); text('×',x+side/2,y+side/2,side,32,700,'center'); }
+      ink.save(); ink.resetTransform();
+      try { symbol=qr(ink,code||number||'P1',x*scale,y*scale,side*scale); }
+      catch (e) { errors.push(e.message||'二维码内容过长'); }
+      finally { ink.restore(); }
     }
     function details(x,top,w,h) {
       const n = rows.length;
       if (!n) return;
-      const step=Math.min(h/n,37*S+5), px=Math.min(step*.72,21*S+3,w*.105);
+      const step=Math.min(h/n,37*S+5), px=Math.min(step*.72,21*S+3,w*.116);
       rows.forEach(([k,v],i)=>{
         const cy=top+(i+.5)*step;
         text(k,x,cy,px*3.2,px*.92,500);
         text(v,x+px*3.55,cy,w-px*3.55,px,600);
       });
     }
-    if (T!=='minimal') {
-      if (cfg.light) ink.setLineDash([4,8]);
-      ink.lineWidth=round(2.7*S); path(ink,m-3,m-3,inner+6,H-2*m+6,T==='cat'?14*S:4); ink.stroke();
-      ink.setLineDash([]);
-    }
+    if (T!=='minimal') frame();
     const x=m+round(12*S), right=W-x, width=W-2*x;
     if (T==='cat') {
       const y=m+round(22*S), border=y+round(22*S);
@@ -118,7 +152,7 @@
       cat(ink,x+1,y-icon*.44,icon);
       paw(ink,right-pawSize,y-pawSize*.61,pawSize);
       text(heading,W/2,y,width-2*icon-8,27*S,700,'center');
-      line(m+6,border,W-m-6,border,[6,4]);
+      line(m+6,border,W-m-6,border);
       const room=H-border-m-4, side=Math.floor(Math.min(room*.92,width*.432));
       const leftW=width-side+4;
       const count=rows.length;
@@ -136,7 +170,7 @@
       line(m-3,top,W-m+3,top);
       text(name||placeholder,W/2,(top+contentY)/2,width,28*S,800,'center');
       line(m-3,contentY,W-m+3,contentY);
-      const h=H-m+3-contentY, side=Math.floor(Math.min(inner*.397,h-2));
+      const h=H-m+3-contentY, side=Math.floor(Math.min(inner*.397,h-4/scale));
       const divider=W-m-side-2, keyW=round(64*S);
       line(divider,contentY,divider,H-m+3);
       qrAt(divider+1,contentY+(h-side)/2,side);
@@ -154,10 +188,12 @@
       line(x,m+h*.18,right,m+h*.18);
       text(name||placeholder,W/2,m+h*.30,width,Math.min(35*S,h*.18),900,'center');
       text(rows.map(r=>r[1]).join('  /  '),W/2,m+h*.46,width,19*S,500,'center');
+      ink.save(); ink.resetTransform();
       try {
-        const unit=barcode(ink,number||'P1',m+2,m+h*.56,inner-4,round(h*.26));
-        if (unit<2) warnings.add('条码仅 1 点宽，建议缩短编号或用二维码');
+        symbol=barcode(ink,number||'P1',(m+2)*scale,(m+h*.56)*scale,(inner-4)*scale,round(h*.26*scale));
+        if (symbol.unit<2) warnings.add('条码仅 1 点宽，建议缩短编号或用二维码');
       } catch (e) { errors.push(e.message||'请检查条形码编号'); }
+      finally { ink.restore(); }
       text(number||'—',W/2,m+h*.91,width,24*S,700,'center',mono);
     } else {
       const h=H-2*m;
@@ -170,26 +206,29 @@
       details(m,m+h*.64,leftW,h*.37);
       qrAt(W-m-side+4,m+h*.72-side/2,side);
     }
-    // Threshold once, so no grayscale conversion can change a barcode or thin stroke later.
-    c.save(); c.translate(W/2+dx,H/2+dy); c.scale(scale,scale); c.translate(-W/2,-H/2);
-    c.drawImage(layer,0,0); c.restore();
-    const pixels=c.getImageData(0,0,W,H), p=pixels.data;
-    for (let i=0;i<p.length;i+=4) p[i]=p[i+1]=p[i+2]=p[i]<166?0:255;
-    c.putImageData(pixels,0,0);
-    if (cfg.light) {
-      const clean=c.getImageData(0,0,W,H), px=clean.data;
-      for (let y=0;y<H;y++) {
-        let run=0;
-        for (let x=0;x<W;x++) {
-          const i=(y*W+x)*4;
-          if (px[i]===0) run++;
-          else { if (run>W*.55) px.fill(255,(y*W+x-run)*4,(y*W+x)*4); run=0; }
-        }
-        if (run>W*.55) px.fill(255,(y*W+W-run)*4,(y*W+W)*4);
-      }
-      c.putImageData(clean,0,0);
+    // Measure the actual ink BEFORE the page clips it. The transparent layer
+    // contains only black paths and opaque black/white code pixels.
+    const lw=layer.width,lh=layer.height, pixels=ink.getImageData(0,0,lw,lh),p=pixels.data;
+    let l=lw,r=-1,t=lh,b=-1,longest=0;
+    for(let y=0,i=0;y<lh;y++) for(let x=0,run=0;x<lw;x++,i+=4) {
+      const black=p[i+3]>=90 && p[i]<166;
+      p[i+3]=black?255:0;
+      if(!black) { run=0; continue; }
+      l=Math.min(l,x); r=Math.max(r,x); t=Math.min(t,y); b=y;
+      longest=Math.max(longest,++run);
     }
-    return {error:errors[0]||'',warning:[...warnings][0]||''};
+    const left=area.x+round((W-l-r-1)/2)+dx,top=area.y+round((H-t-b-1)/2)+dy;
+    const overflow=left+l<area.x || top+t<area.y || left+r>=area.x+W || top+b>=area.y+H;
+    if(r<0||left+l>=pageW||top+t>=pageH||left+r<0||top+b<0) errors.push('内容已移出纸面，请将位置归零');
+    else {
+      ink.putImageData(pixels,0,0); c.drawImage(layer,left,top);
+      if(symbol && (left+symbol.x<area.x || top+symbol.y<area.y ||
+          left+symbol.x+symbol.w>area.x+W || top+symbol.y+symbol.h>area.y+H))
+        errors.push('码区或留白超出可印区域，请缩小内容或将位置归零');
+    }
+    // Never edit the barcode to reduce load. Reject excessive solid runs instead.
+    if(cfg.light && longest>pageW*.55) errors.push('轻印模式检测到过长实线，请缩小内容或减少连续符号');
+    return {error:errors[0]||'',warning:overflow?'内容可能超出可印区域，请检查预览、缩放和位置':[...warnings][0]||''};
   }
   window.PawLabel={render};
 })();

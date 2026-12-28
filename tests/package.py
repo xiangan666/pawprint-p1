@@ -5,7 +5,7 @@ import sys
 
 root = Path(__file__).resolve().parents[1]
 assets = root / 'app/src/main/assets'
-apk = Path(sys.argv[1]) if len(sys.argv) > 1 else root / 'build/PawPrint-P1-v1.0.3.apk'
+apk = Path(sys.argv[1]) if len(sys.argv) > 1 else root / 'build/PawPrint-P1-v1.0.5.apk'
 with ZipFile(apk) as z:
     assert z.testzip() is None
     names = set(z.namelist())
@@ -16,9 +16,11 @@ with ZipFile(apk) as z:
         assert z.read('assets/' + p.relative_to(assets).as_posix()) == p.read_bytes(), p
     dex = z.read('classes.dex')
     for symbol in (b'Lnet/pawprint/p1/MainActivity;', b'Lnet/pawprint/p1/P1Printer;',
-                   b'Lcom/dothantech/lpapi/LPAPI;', b'printBitmap', b'PawAndroid'):
+                   b'Lcom/dothantech/lpapi/LPAPI;', b'printBitmap', b'PawAndroid',
+                   b'Lnet/pawprint/p1/CalibrationPhoto;', b'pickCalibration', b'calibrationPhoto'):
         assert symbol in dex, symbol
     manifest = z.read('AndroidManifest.xml')
     for encoding in ['utf-16-le', 'utf-8']:
-        assert 'android.permission.INTERNET'.encode(encoding) not in manifest
+        for perm in ['INTERNET','READ_EXTERNAL_STORAGE','READ_MEDIA_IMAGES','CAMERA']:
+            assert ('android.permission.'+perm).encode(encoding) not in manifest
     print(f'APK: {len(files)} assets identical to source, native LPAPI + bridge present, no Internet permission.')

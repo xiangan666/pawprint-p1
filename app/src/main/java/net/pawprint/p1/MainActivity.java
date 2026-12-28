@@ -40,8 +40,9 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public final class MainActivity extends Activity {
-    private static final int ACCESS = 301, EXPORT = 302, EXPORT_LOG = 303;
-    private static final String PROFILE = "爪印工坊 v1.0.1 · LPAPI 2.2.20261021 · Android API " + Build.VERSION.SDK_INT;
+    private static final int ACCESS = 301, EXPORT = 302, EXPORT_LOG = 303, PHOTO = 304;
+    private static final String PROFILE = "爪印工坊 v1.0.5 · LPAPI 2.2.20261021 · Android API " + Build.VERSION.SDK_INT;
+    private int photoRequest = -1;
     private static final String ORIGIN = "file:///android_asset/";
     private final ExecutorService fileWriter = Executors.newSingleThreadExecutor();
     private WebView page;
@@ -97,6 +98,8 @@ public final class MainActivity extends Activity {
             }
             @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                 String url = request.getUrl().toString();
+                // Local photo and print-preview data URLs only; never load a content URI in WebView.
+                if (url.startsWith("data:image/jpeg;base64,") || url.startsWith("data:image/png;base64,")) return null;
                 if (url.startsWith(ORIGIN) && !url.contains("..") && !url.contains("%")) return null;
                 return new WebResourceResponse("text/plain", "UTF-8", new ByteArrayInputStream(new byte[0]));
             }
@@ -201,6 +204,19 @@ public final class MainActivity extends Activity {
                 case "permissions": startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                         Uri.parse("package:" + getPackageName()))); break;
                 case "probe": printer.print(null, LabelSpec.probe(msg.getInt("w"), msg.getInt("h"))); break;
+                case "pickCalibration":
+                    if (photoRequest != -1) {
+                        send("calibrationPhoto","request",msg.getInt("request"),"error","上一张照片还在处理，请稍后再选");
+                        break;
+                    }
+                    photoRequest=msg.getInt("request");
+                    try {
+                        startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                            .addCategory(Intent.CATEGORY_OPENABLE).setType("image/*")
+                            .putExtra(Intent.EXTRA_LOCAL_ONLY,true).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),PHOTO);
+                    } catch (RuntimeException error) { replyPhoto(photoRequest,null,"无法打开选图器，请检查系统文件应用"); }
+                    break;
+                case "calibrationPrint": output(msg); break;
                 case "print": case "export": output(msg); break;
             }
         } catch (SecurityException e) {
@@ -252,7 +268,9 @@ public final class MainActivity extends Activity {
     }
 
     private void output(JSONObject msg) throws JSONException {
-        LabelSpec spec = new LabelSpec(msg.getInt("w"), msg.getInt("h"), msg.getInt("copies"),
+        boolean calibrating="calibrationPrint".equals(msg.getString("action"));
+        LabelSpec spec = calibrating ? LabelSpec.target(msg.getInt("w"),msg.getInt("h"),msg.getInt("gap100")) :
+                new LabelSpec(msg.getInt("w"), msg.getInt("h"), msg.getInt("copies"),
                 msg.getInt("density"), msg.getInt("speed"), msg.getInt("gap100"), msg.getInt("shiftDots"),
                 msg.optBoolean("light", true));
         byte[] data = Base64.decode(msg.getString("png"), Base64.DEFAULT);
@@ -273,11 +291,41 @@ public final class MainActivity extends Activity {
         Bitmap bitmap = BitmapFactory.decodeByteArray(data, 0, data.length);
         if (bitmap == null) throw new IllegalArgumentException("PNG");
         bitmap.setDensity(Bitmap.DENSITY_NONE);
+        if (calibrating) {
+            String kind = msg.getString("kind");
+            int job = msg.getInt("job");
+            if (job <= 0 || !("A".equals(kind) || "B".equals(kind))) throw new IllegalArgumentException("target");
+            log("[位置校准] " + kind + " 样张 1 张，无旧补偿");
+            printer.print(bitmap, spec, job, msg.getInt("session"));
+            return;
+        }
+        if (msg.optBoolean("corrected")) log("[位置校准] 已应用，点阵补偿 X="+
+                msg.optInt("calX")+" Y="+msg.optInt("calY")+"，SDK 偏移为零");
         printer.print(bitmap, spec);
+    }
+
+    private void replyPhoto(int id,String jpeg,String error) {
+        photoRequest=-1;
+        send("calibrationPhoto","request",id,"jpeg",jpeg,"error",error);
     }
 
     @Override protected void onActivityResult(int code, int result, Intent data) {
         super.onActivityResult(code, result, data);
+        if(code==PHOTO) {
+            int id=photoRequest;
+            if(id<0) return;
+            Uri uri=data==null?null:data.getData();
+            if(result!=RESULT_OK || uri==null) { replyPhoto(id,null,"已取消选图，设置未改变"); return; }
+            fileWriter.execute(()->{
+                try {
+                    String jpeg=CalibrationPhoto.decode(getContentResolver(),uri);
+                    runOnUiThread(()->replyPhoto(id,jpeg,""));
+                } catch (Exception | OutOfMemoryError ex) {
+                    runOnUiThread(()->replyPhoto(id,null,"照片读取失败，请改用清晰的本地 JPEG 或 PNG"));
+                }
+            });
+            return;
+        }
         if (code != EXPORT && code != EXPORT_LOG) return;
         if (code == EXPORT_LOG) {
             if (result != RESULT_OK || data == null || data.getData() == null) return;

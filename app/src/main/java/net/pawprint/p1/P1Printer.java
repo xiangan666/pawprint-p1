@@ -39,7 +39,7 @@ final class P1Printer {
     private BluetoothLeScanner scanner;
     private ScanCallback fallback;
     private boolean scanning, ready, printing, disposed;
-    private int session, search, nextPage, livePage;
+    private int session, search, nextPage, livePage, calibrationJob;
     private Bitmap activeBitmap;
     private final StringBuilder trace = new StringBuilder();
     private long startedAt;
@@ -56,7 +56,7 @@ final class P1Printer {
     private void beginTrace(LabelSpec spec, PrinterInfo info) {
         startedAt = SystemClock.elapsedRealtime();
         trace.setLength(0);
-        trace.append("P1 · 1.0.1 · ").append(spec.testOnly ? "文字测试" : spec.light ? "轻印标签" : "标准标签")
+        trace.append("P1 · 1.0.5 · ").append(calibrationJob != 0 ? "校准样张" : spec.testOnly ? "文字测试" : spec.light ? "轻印标签" : "标准标签")
                 .append(" · ").append(info.getAddressType()).append("\n")
                 .append(spec.dotsWide/8).append(" × ").append(spec.dotsHigh/8).append(" mm · ")
                 .append(spec.copies).append(" 张 · 浓度 ").append(spec.darkness+1).append(" · 速度 ").append(spec.speed+1);
@@ -150,9 +150,15 @@ final class P1Printer {
                         return;
                     }
                     // Ignore any delayed completion belonging to a previous submission.
-                    if (data != null && data.printParam != null &&
-                            data.printParam.getInt(PrintParamName.PAGE_KEY, livePage) != livePage) {
+                    boolean hasKey = data != null && data.printParam != null && data.printParam.containsKey(PrintParamName.PAGE_KEY);
+                    if (hasKey && data.printParam.getInt(PrintParamName.PAGE_KEY, -1) != livePage) {
                         log.accept("[SDK 回执] 旧页 " + progress.name());
+                        return;
+                    }
+                    // Only a positively identified page can authorize the next calibration print.
+                    if (calibrationJob != 0 && progress == PrintProgress.Success && !hasKey &&
+                            (data == null || !Integer.toString(livePage).equals(String.valueOf(data.pageKey)))) {
+                        record("忽略缺少当前页标识的回执，等待确认");
                         return;
                     }
                     log.accept("[SDK 回执] " + progress.name() + (data == null ? "" :
@@ -291,17 +297,30 @@ final class P1Printer {
         if (!started) reset("未能开始连接，请确认蓝牙和附近设备权限");
     }
 
-    void state() {
+    void state() { state(0); }
+
+    private void state(int completedJob) {
         if (ready && (api == null || !api.isPrinterOpened()) && !printing) {
             reset("打印机已离线，请重新连接");
             return;
         }
-        events.send("state", "name", selected == null ? "" : selected.name,
+        events.send("state", "name", selected == null ? "" : selected.name, "session", session,
+                "job", printing ? calibrationJob : completedJob,
                 "status", printing ? "printing" : ready ? "ready" : selected != null ? "connecting" : "offline");
     }
 
-    void print(Bitmap bitmap, LabelSpec spec) {
-        if (printing) { state(); return; }
+    void print(Bitmap bitmap, LabelSpec spec) { print(bitmap, spec, 0, session); }
+
+    private void result(int job, int token, boolean ok, String message) {
+        events.send("result", "job", job, "session", token, "ok", ok, "message", message);
+    }
+
+    void print(Bitmap bitmap, LabelSpec spec, int job, int expectedSession) {
+        if (printing || expectedSession != session) {
+            if (job != 0) result(job, expectedSession, false, "连接已改变或打印机忙，未提交校准页");
+            state();
+            return;
+        }
         if (api == null || !ready || selected == null || !api.isPrinterOpened()) {
             reset("请先连接 P1，再点一键打印");
             return;
@@ -309,7 +328,7 @@ final class P1Printer {
         PrinterInfo info = api.getPrinterInfo();
         if (info == null || !spec.fitsPrinter(info.deviceDPI, info.deviceWidth)) {
             log.accept("[预检] " + (info==null ? "设备信息为空" : "不匹配 DPI=" + info.deviceDPI + " width=" + info.deviceWidth));
-            events.send("result", "ok", false, "message", "请检查打印机分辨率及标签宽度，或重新连接 P1");
+            result(job, session, false, "请检查打印机分辨率及标签宽度，或重新连接 P1");
             return;
         }
         if (info.deviceAddress != null && !info.deviceAddress.isEmpty() &&
@@ -318,9 +337,10 @@ final class P1Printer {
             return;
         }
         if (!spec.testOnly && (bitmap == null || !spec.matches(bitmap.getWidth(), bitmap.getHeight()))) {
-            events.send("result", "ok", false, "message", "点阵尺寸错误，未提交打印");
+            result(job, session, false, "点阵尺寸错误，未提交打印");
             return;
         }
+        calibrationJob = job;
         livePage = nextPage = (nextPage % 65535) + 1;
         beginTrace(spec, info);
         if (bitmap != null) logInk(bitmap);
@@ -332,7 +352,8 @@ final class P1Printer {
             params.putInt(PrintParamName.GAP_TYPE, PrintParamValue.GAP_GAP);
             params.putInt(PrintParamName.GAP_LENGTH_01MM, spec.gap100);
             params.putInt(PrintParamName.PRINT_ALIGNMENT, PrintParamValue.PRINT_ALIGNMENT_CENTER);
-            if (spec.shiftDots != 0) params.putInt(PrintParamName.HORIZONTAL_OFFSET_PX, spec.shiftDots);
+            params.putInt(PrintParamName.HORIZONTAL_OFFSET_PX, spec.shiftDots);
+            params.putInt(PrintParamName.VERTICAL_OFFSET_PX, 0);
         }
         params.putInt(PrintParamName.PAGE_KEY, livePage);
         activeBitmap = bitmap;
@@ -379,9 +400,11 @@ final class P1Printer {
         record(ok ? "SDK 返回成功" : message);
         printing = false;
         activeBitmap = null;
-        events.send("result", "ok", ok, "message", message);
+        int job = calibrationJob;
+        calibrationJob = 0;
+        result(job, session, ok, message);
         if (disconnectedDuringPrint) reset("");
-        else state();
+        else state(job);
     }
 
     void disconnect() {
@@ -391,6 +414,8 @@ final class P1Printer {
 
     void reset(String message) {
         log.accept("[会话结束] " + (message.isEmpty() ? "释放连接" : message) + "，任务在途=" + printing);
+        int job = calibrationJob, token = session;
+        calibrationJob = 0;
         session++;
         main.removeCallbacksAndMessages(null);
         boolean uncertain = printing;
@@ -406,9 +431,11 @@ final class P1Printer {
             api = null;
         }
         if (disposed) return;
+        // Deliver a pending failure before publishing the new session; otherwise
+        // the WebView must discard the old receipt as stale, losing its reason.
+        if (uncertain) result(job, token, false, message + "，请先核对出纸，避免重打");
         state();
-        if (uncertain) events.send("result", "ok", false, "message", message + "，请先核对出纸，避免重打");
-        else if (!message.isEmpty()) events.send("error", "message", message);
+        if (!uncertain && !message.isEmpty()) events.send("error", "message", message);
     }
 
     void dispose() { disposed = true; reset(""); }

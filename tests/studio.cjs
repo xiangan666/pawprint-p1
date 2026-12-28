@@ -4,6 +4,19 @@ const {Code128Reader, BitArray}=require('@zxing/library');
 const assert=require('node:assert/strict');
 const path=require('node:path');
 const {pathToFileURL}=require('node:url');
+const calibration=require('./calibration.cjs');
+const {checkStrokes}=require('./strokes.cjs');
+
+function decode(raw,W,H,template) {
+  if(template==='bar') {
+    const line=new BitArray(W);
+    for(let x=0;x<W;x++) if(raw[Math.floor(H*.66)*W+x]==='1') line.set(x);
+    return new Code128Reader().decodeRow(0,line).getText();
+  }
+  const rgba=new Uint8ClampedArray(raw.length*4).fill(255);
+  for(let i=0;i<raw.length;i++) if(raw[i]==='1') rgba.fill(0,i*4,i*4+3);
+  return jsQR(rgba,W,H)?.data;
+}
 
 async function test(browser) {
   const errors=[];
@@ -21,11 +34,14 @@ async function test(browser) {
   const tap=selector=>page.locator(selector).click();
   const notify=evt=>page.evaluate(e=>window.pawEvent(e),evt);
   const calls=action=>page.evaluate(a=>window.calls.filter(c=>c.action===a),action);
-  const screen=async name=>{if (process.env.SCREENSHOTS) await page.screenshot({path:path.join(process.env.SCREENSHOTS,name+'.png')});};
+  const screen=async name=>{if (process.env.SCREENSHOTS) await page.screenshot({animations:'disabled',path:path.join(process.env.SCREENSHOTS,name+'.png')});};
   const snap=()=>page.evaluate(()=>document.querySelector('#label').toDataURL().split(',')[1]);
   assert.deepEqual(errors,[]);
   assert.equal(await page.evaluate(()=>{const ids=[...document.querySelectorAll('[id]')].map(e=>e.id);return ids.length===new Set(ids).size;}),true);
   assert.equal(await page.locator('#warning').isVisible(),false);
+  const db=()=>page.evaluate(()=>JSON.parse(PawAndroid.read()));
+  const preset=c=>[c.qualityVersion,c.light,c.density,c.speed];
+  assert.deepEqual(preset((await db()).cfg),[1,false,8,1]);
   await screen('editor');
   await tap('[data-tab=styles]');
   assert.equal(await page.locator('.panel:visible').count(),1);
@@ -37,9 +53,12 @@ async function test(browser) {
   assert.equal(await page.inputValue('#title'),'固定资产');
   await page.fill('#title','网络设备');
   await tap('[data-tab=styles]'); await page.locator('[data-template=cat]').click();
+  await screen('templates');
   await tap('[data-tab=edit]');
   assert.equal(await page.inputValue('#title'),'资产铭牌');
-  await screen('templates');
+  await tap('#example'); await tap('#yes');
+  assert.equal(await page.inputValue('#title'),'资产铭牌');
+  assert.equal(await page.evaluate(()=>JSON.parse(PawAndroid.read()).cfg.templateTitles.grid),'网络设备');
   await tap('[data-tab=settings]'); await screen('settings'); await tap('[data-tab=edit]');
   for (const [width,height] of [[320,640],[360,720],[393,852],[428,870],[850,460],[1152,780]]) {
     await page.setViewportSize({width,height});
@@ -48,6 +67,9 @@ async function test(browser) {
   }
   await page.setViewportSize({width:393,height:875});
   console.log('6 viewports, 3 tabs, 4 templates: OK');
+  await calibration.checkPhotos(page);
+  await calibration.checkLayout(page,decode);
+  await checkStrokes(page,decode);
 
   // Decode the complete image, including borders and text, not an isolated QR matrix.
   let decoded=0;
@@ -73,22 +95,12 @@ async function test(browser) {
         peaks.push(max);
       }
       assert.equal(error,'',key+': '+error); assert.equal(raw.length,W*H);
-      let text;
-      if(template==='bar') {
-        const line=new BitArray(W);
-        for(let x=0;x<W;x++) if(raw[Math.floor(H*.66)*W+x]==='1')line.set(x);
-        text=new Code128Reader().decodeRow(0,line).getText();
-      } else {
-        const rgba=new Uint8ClampedArray(raw.length*4).fill(255);
-        for(let i=0;i<raw.length;i++) if(raw[i]==='1')rgba.fill(0,i*4,i*4+3);
-        text=jsQR(rgba,W,H)?.data;
-      }
-      assert.equal(text,'ZC-2026-001',key); decoded++;
+      assert.equal(decode(raw,W,H,template),'ZC-2026-001',key); decoded++;
     }
   }
   console.log(`${decoded} full monochrome labels decoded with jsQR and ZXing: OK`);
-  console.log('Sample 48x30 peak black dots per row (original, light):',peaks);
-  assert.ok(peaks[1]<peaks[0]);
+  console.log('Sample 48x30 peak black dots per row (standard, light):',peaks);
+  assert.ok(peaks[1]<=peaks[0] && peaks[0]<245);
   for (const template of ['cat','grid','bar','minimal']) for (const [contentScale,offsetX,offsetY] of [[1.05,1,-1],[.95,-1,1]]) {
     const transformed=await page.evaluate(({template,contentScale,offsetX,offsetY})=>{
       const c=document.createElement('canvas');
@@ -153,7 +165,7 @@ async function test(browser) {
   await tap('#more'); await tap('#print');
   assert.equal(await page.isDisabled('#print'),true);
   const [job]=await calls('print');
-  assert.deepEqual([job.w,job.h,job.copies,job.speed,job.density,job.gap100,job.light],[40,30,2,1,6,300,true]);
+  assert.deepEqual([job.w,job.h,job.copies,job.speed,job.density,job.gap100,job.light],[40,30,2,1,8,300,false]);
   assert.equal(job.png,await snap());
   await notify({type:'state',status:'printing',name:'P1-DEMO'});
   await notify({type:'progress',copy:1});
@@ -165,8 +177,17 @@ async function test(browser) {
   assert.equal(await page.innerText('#toast'),'打印完成');
   await notify({type:'state',status:'offline',name:''});
   assert.equal(await page.innerText('#device'),'连接 P1');
+  await notify({type:'state',status:'ready',session:3,job:0,name:'P1-DEMO'});
+  await tap('#print');
+  await notify({type:'state',status:'printing',session:3,job:0,name:'P1-DEMO'});
+  await notify({type:'result',session:3,job:0,ok:false,message:'连接中断，请先核对出纸，避免重打'});
+  await notify({type:'state',status:'offline',session:4,job:0,name:''});
+  await notify({type:'result',session:3,job:0,ok:true,message:'旧任务'});
+  assert.match(await page.innerText('#toast'),/核对出纸/);
+  assert.ok(await page.isEnabled('#print'));
   await page.evaluate(()=>{
-    const db=JSON.parse(PawAndroid.read()); delete db.cfg.light; db.cfg.density=15;
+    const db=JSON.parse(PawAndroid.read());
+    db.cfg={w:40,h:30,density:15,speed:1};
     db.saved=[{label:db.label,cfg:db.cfg}]; PawAndroid.save(JSON.stringify(db));
   });
   await page.reload();
@@ -195,8 +216,34 @@ async function test(browser) {
   await tap('#close');
   assert.equal((await calls('probe')).length,1); assert.equal((await calls('print')).length,0);
   console.log('v1.0.0 migration, gentle mode, native test, receipt and log commands: OK');
+  await page.evaluate(()=>{
+    const db=JSON.parse(PawAndroid.read());
+    db.profiles={'40x30':{x:-4,y:2,pw:319,ph:240}};
+    db.cfg={w:40,h:30,light:true,density:6,speed:1,template:'grid',offsetX:.25,offsetY:-.5,
+      gap100:250,contentScale:.95,alignedWith:'40x30:-4:2:319:240',templateTitles:{grid:'研发资产'}};
+    db.saved=[{light:true},{light:false},{light:true,density:4,speed:2},{light:false,density:10,speed:3}]
+      .map(params=>({label:db.label,cfg:{...db.cfg,...params}}));
+    PawAndroid.save(JSON.stringify(db));
+  });
+  await page.reload(); await tap('[data-tab=settings]');
+  const upgraded=await db();
+  assert.deepEqual(preset(upgraded.cfg),[1,false,8,1]);
+  assert.deepEqual(upgraded.saved.map(e=>preset(e.cfg)),[[1,false,8,1],[1,false,8,1],[1,true,4,2],[1,false,10,3]]);
+  await page.fill('#density','9'); await page.fill('#speed','3');
+  await tap('#light'); assert.deepEqual(preset((await db()).cfg),[1,true,6,1]);
+  await page.reload(); await tap('[data-tab=settings]');
+  assert.deepEqual(preset((await db()).cfg),[1,true,6,1],'the new light preset must survive a second load');
+  assert.equal(await page.getAttribute('#density','max'),'6');
+  await page.fill('#density','5'); await page.fill('#speed','2'); await tap('#light');
+  assert.deepEqual(preset((await db()).cfg),[1,false,9,3]);
+  await tap('#light'); assert.deepEqual(preset((await db()).cfg),[1,true,5,2]);
+  await tap('#recommend'); assert.match(await page.innerText('#qualitySummary'),/标准.*8.*1/);
+  assert.deepEqual(await db(),upgraded,'restore must leave stock, offsets, calibration, titles and records alone');
+  console.log('One-time draft and shelf upgrades, independent modes, print-only restoration: OK');
   assert.deepEqual(errors,[]);
   console.log('Simulated native events: connect, submit once, failure, success, disconnect: OK');
+  await calibration.checkWorkflow({page,tap,notify,calls,screen,snap});
+  assert.deepEqual(errors,[]);
 }
 
 (async()=>{
