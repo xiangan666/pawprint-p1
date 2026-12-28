@@ -27,6 +27,8 @@
   <script defer src="gallery.js"></script>
   <script defer src="inspector.js"></script>
   <script defer src="designer.js"></script>
+  <script defer src="gap.js"></script>
+  <script defer src="gap-panel.js"></script>
   <script defer src="studio.js"></script>
 </head>
 <body>
@@ -125,7 +127,11 @@
       <label class="row switch"><strong>轻印模式</strong><span>分段边框 · 浓度 ≤ 6</span><input type="checkbox" id="light"></label>
       <details id="lastJob" hidden><summary>上次打印回执</summary><pre id="receipt"></pre></details>
       <button class="row" id="paperSettings"><strong>标签尺寸</strong><span></span><svg><use href="#next"/></svg></button>
-      <div class="row"><strong>不干胶间隙</strong><select id="gap100" aria-label="不干胶间隙"></select></div>
+      <div class="row gap-row">
+        <label for="gap100">不干胶间隙<small>0–10 mm</small></label>
+        <input id="gap100" type="text" inputmode="decimal" autocomplete="off" enterkeyhint="done" aria-label="不干胶间隙 · mm">
+        <button id="gapOpen" aria-haspopup="dialog"><svg><use href="#expand"/></svg>照片测量</button>
+      </div>
       <div class="range"><label for="density">打印浓度</label><output id="densityValue"></output><input id="density" type="range" min="1" max="15"></div>
       <div class="range"><label for="speed">打印速度</label><output id="speedValue"></output><input id="speed" type="range" min="1" max="5"></div>
       <div class="links" id="legacyShift" hidden><small id="shiftDotsValue"></small><button id="clearLegacy">取消旧偏移</button></div>
@@ -134,11 +140,11 @@
       <p class="hint">正数向右、向下，负数向左、向上。位置归零保留校准。缩放 65%–135%。还原全部参数会清除所有纸型的校准。</p>
       <div class="links"><button id="resetSettings"><svg><use href="#reset"/></svg>还原全部参数</button></div>
       <section class="about" aria-label="关于爪印工坊">
-        <div class="row"><strong>关于爪印工坊</strong><span id="version">v1.2.0</span></div>
+        <div class="row"><strong>关于爪印工坊</strong><span id="version">v1.3.0</span></div>
         <p>作者：相安<br>邮箱：3199912548@qq.com</p>
         <button id="repo">https://github.com/xiangan666/pawprint-p1<svg><use href="#next"/></svg></button>
         <label class="row switch"><strong>自动检查更新</strong><span>每次启动时</span><input id="autoUpdates" type="checkbox" checked></label>
-        <p class="hint">仅查询 GitHub 的公开版本标签，不发送作品或打印机资料。不会自动下载安装。</p>
+        <p class="hint">仅检查 GitHub 正式版，不发送作品或打印机资料。不会自动下载或安装。</p>
         <p id="updateStatus" class="hint" role="status"></p>
         <div class="tools"><button id="checkUpdates">检查更新</button><button id="versions">查看版本</button></div>
       </section>
@@ -185,6 +191,15 @@
 <div id="backdrop" hidden>
   <section class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
     <div class="sheetHead"><h2 id="sheetTitle"></h2><button id="close" class="round" aria-label="关闭"><svg><use href="#x"/></svg></button></div>
+    <div class="sheetBody" id="updatePanel" hidden>
+      <div class="release-heading"><svg><use href="#paw"/></svg><div><strong id="releaseVersion"></strong><p id="releaseMeta"></p></div></div>
+      <h3 id="releaseName"></h3>
+      <div id="releaseNotes" tabindex="0" aria-label="更新说明"></div>
+      <progress id="releaseProgress" max="100" aria-label="下载进度" hidden></progress>
+      <p id="releaseStatus" class="hint" role="status" aria-live="polite"></p>
+      <button id="updateNow" class="primary">一键更新</button>
+      <div class="links"><button id="updateBrowser">浏览器更新<svg><use href="#next"/></svg></button><button id="updateLater">稍后再说</button></div>
+    </div>
     <div class="sheetBody" id="storyPreview" hidden>
       <canvas class="story-paper" id="storyPaper" aria-label="当前尺寸的模板预览"></canvas>
       <p id="storySummary" class="hint"></p>
@@ -217,6 +232,30 @@
       <pre id="logText" tabindex="0" aria-label="最近的维护日志"></pre>
       <div class="links"><button id="clearLogs"><svg><use href="#trash"/></svg>清空记录</button><button id="refreshLogs"><svg><use href="#reset"/></svg>刷新</button></div>
       <button class="primary" id="exportLogs"><svg><use href="#ic-export"/></svg>导出完整日志 TXT</button>
+    </div>
+    <div class="sheetBody" id="gapPanel" hidden>
+      <div id="gapSetup">
+        <div class="gap-guide">
+          <div aria-hidden="true"><i></i><i></i><i></i></div>
+          <div><strong>同一条底纸，至少 3 张完整贴纸</strong>
+            <p class="hint">铺平，正对拍照，四边留空。浅色贴纸之间要看清至少 2 条较深的底纸。</p>
+          </div>
+        </div>
+        <label for="gapHeight">单张实测走纸高度 · mm</label>
+        <input id="gapHeight" type="text" inputmode="decimal" autocomplete="off" enterkeyhint="done" placeholder="20–60，可填小数" aria-describedby="gapHelp">
+        <p class="hint" id="gapHelp">沿出纸方向量一张贴纸，不含间隙和底纸。没有可见间隙时请手动填 0。</p>
+        <button id="gapChoose" class="primary">选择标签条照片</button>
+        <input type="file" id="gapFile" accept="image/jpeg,image/png,image/webp" hidden>
+      </div>
+      <div id="gapReview" hidden>
+        <canvas id="gapPhoto" width="1" height="1" aria-label="绿色纸边框与粉色间隙编号"></canvas>
+        <p class="gap-legend">核对绿框是否贴合纸边，粉色编号是否对应间隙。</p>
+        <ul id="gapSamples" aria-label="间隙样本"></ul>
+        <p id="gapConsistency"></p>
+        <div class="gap-result"><span id="gapPrevious"></span><strong id="gapSuggestion"></strong></div>
+        <div class="pair"><button id="gapAgain">重新测量</button><button id="gapApply" class="primary" disabled>确认应用</button></div>
+      </div>
+      <p class="hint" id="gapStatus" role="status"></p>
     </div>
     <div class="sheetBody" id="calPanel" hidden>
       <div id="calSetup">

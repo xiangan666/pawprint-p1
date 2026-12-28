@@ -16,6 +16,11 @@
   // substitute a shorter number in an existing label to make its code fit.
   function example(id,w,h) {
     const d=PawDesign.fromStock(id,w,h,id==='bar'?{...sample,number:'260801'}:sample);
+    // Leave a blank dot above and below the name across CJK font baselines.
+    if(id==='grid'&&h===21) {
+      const name=d.items.find(e=>e.kind==='text'&&e.value===sample.name);
+      name.size=Math.min(name.size,18);
+    }
     if(id==='bar') {
       // Frame the description, not the barcode: leave both ends of every
       // scan line blank, even for readers that start at the edge of the page.

@@ -132,6 +132,8 @@
     return el;
   }
   function showSheet(id,title) {
+    if (sheet==='updatePanel' && id!==sheet) leaveUpdate();
+    if (sheet==='gapPanel' && id!=='gapPanel') gapPanel.clear();
     if (sheet==='calPanel' && id!=='calPanel') leaveCalibration();
     if (!sheet) {
       focusBefore=document.activeElement;
@@ -146,6 +148,7 @@
     $('close').focus({preventScroll:true});
   }
   function closeSheet() {
+    if (sheet==='updatePanel') leaveUpdate();
     const cancel=sheet==='confirm'?onCancel:null;
     if(sheet==='batchForm') exchange.clearReview();
     if(sheet==='designForm') {
@@ -153,6 +156,7 @@
       $('importPreview').width=1;
     }
     if (sheet==='devices') { scanActive=false; resumeCal=false; post('stop'); }
+    if (sheet==='gapPanel') gapPanel.clear();
     if (sheet==='calPanel') leaveCalibration();
     sheet=''; onCancel=onConfirm=null; $('backdrop').hidden=true;
     document.body.classList.remove('modal');
@@ -198,6 +202,7 @@
   }
   const designer=PawDesigner({toast,confirmAction,post,changed,openParts:()=>gallery.openParts()});
   function changeTab(next) {
+    if(sheet==='gapPanel' && next!==tab) closeSheet();
     flush();
     if(next!=='edit'&&tab==='edit') designer.pause();
     if(tab==='styles'&&next!==tab) exchange.leave();
@@ -410,12 +415,17 @@
     }
   }
 
-  for (let gap=0;gap<=1000;gap+=50) $('gap100').add(new Option(`${(gap/100).toFixed(2)} mm`,String(gap)));
+  const gapPanel=PawGapPanel({native,post,showSheet,closeSheet,toast,
+    active:()=>sheet==='gapPanel',
+    context:()=>JSON.stringify([stock(),connection,status,printerName,cfg.gap100]),
+    current:()=>cfg.gap100,
+    commit:gap100=>commitState({...cfg,gap100})});
   function settings() {
     $('light').checked=cfg.light;
     $('qualitySummary').textContent=`${cfg.light?'轻印':'标准'} · 浓度 ${cfg.density} / 速度 ${cfg.speed}`;
     $('density').max=cfg.light?'6':'15';
-    for (const k of ['density','speed','gap100']) $(k).value=String(cfg[k]);
+    for (const k of ['density','speed']) $(k).value=String(cfg[k]);
+    gapPanel.refresh();
     $('contentScale').value=String(Number((cfg.contentScale*100).toFixed(3)));
     $('offsetX').value=String(cfg.offsetX);
     $('offsetY').value=String(cfg.offsetY);
@@ -425,10 +435,10 @@
     $('legacyShift').hidden=!cfg.shiftDots;
     $('shiftDotsValue').textContent=`旧版硬件偏移 ${mm(cfg.shiftDots)}`;
   }
-  for (const k of ['density','speed','gap100']) {
+  for (const k of ['density','speed']) {
     $(k).oninput=()=>{
       cfg[k]=Number($(k).value);
-      if(k!=='gap100') cfg[(cfg.light?'light':'standard')+(k==='density'?'Density':'Speed')]=cfg[k];
+      cfg[(cfg.light?'light':'standard')+(k==='density'?'Density':'Speed')]=cfg[k];
       settings(); store();
     };
   }
@@ -791,6 +801,8 @@
   $('more').onclick=()=>{ copies=Math.min(20,copies+1); counts(); };
   function updatePrinter() {
     const online=status==='ready'||status==='printing';
+    $('gapOpen').disabled=sending||status==='connecting';
+    gapPanel.checkContext();
     $('device').classList.toggle('connected',online);
     $('device').querySelector('span').textContent=online?'已连接':status==='connecting'?'连接中':'连接 P1';
     $('print').disabled=sending||status==='connecting';
@@ -840,7 +852,7 @@
       });
     } else output('print');
   };
-  let updateBusy=false,updateTask=Date.now(),updateTag='';
+  let updateBusy=false,updateTask=Date.now(),release=null,transfer=0,updatePhase='';
   $('autoUpdates').checked=autoUpdates;
   $('autoUpdates').onchange=()=>{
     const old=autoUpdates;autoUpdates=$('autoUpdates').checked;
@@ -848,9 +860,10 @@
   };
   function checkUpdates() {
     if(!native) return toast('请在 Android 版中检查更新');
-    if(updateBusy) return;
+    if(updateBusy||transfer) return;
+    release=null; $('newVersion').hidden=true;
     updateBusy=$('checkUpdates').disabled=true;
-    $('updateStatus').textContent='正在查询 GitHub 版本标签…';
+    $('updateStatus').textContent='正在检查 GitHub 正式版…';
     post('checkUpdates',{request:++updateTask});
   }
   function updateReply(evt) {
@@ -858,19 +871,77 @@
     updateBusy=$('checkUpdates').disabled=false;
     if(evt.current) $('version').textContent='v'+evt.current;
     $('updateStatus').textContent=evt.message;
-    if(evt.error) return;
-    updateTag=evt.newer?evt.tag:'';
-    $('newVersion').hidden=!updateTag;
-    $('viewUpdate').textContent=`发现新版本 ${updateTag} · 查看版本  ›`;
+    if(evt.error||!evt.newer) return;
+    release=evt;
+    $('newVersion').hidden=false;
+    $('viewUpdate').textContent=`发现新版本 ${evt.tag} · 查看详情  ›`;
+    // Don't replace another sheet, steal focus from a field, or interrupt a print.
+    if(!sheet&&!sending&&!document.hidden&&!document.body.classList.contains('typing')) showUpdate();
   }
+  function showUpdate() {
+    if(!release||sheet) return;
+    const {current,tag,name,body,publishedAt,size,available}=release;
+    $('releaseVersion').textContent=`v${current} → ${tag}`;
+    const date=new Date(publishedAt);
+    const published=publishedAt&&Number.isFinite(date.getTime())?date.toLocaleDateString('zh-CN'):'发布日期未知';
+    $('releaseMeta').textContent=`${published} · ${size>0?'APK '+(size/1048576).toFixed(2)+' MiB':'安装包大小未知'}`;
+    $('releaseName').textContent=name||'更新说明';
+    $('releaseNotes').textContent=body?.trim()||'此版本未提供更新说明。';
+    showSheet('updatePanel','发现新版本');
+    $('releaseNotes').scrollTop=0;
+    updateState('idle',available?'下载后核对 SHA-256、包名、版本和签名，再由系统确认安装。':'缺少可校验的安装包，请在浏览器查看正式版。');
+  }
+  function updateState(phase,message,percent=0) {
+    updatePhase=phase;
+    const busy=['downloading','verifying','permission','launching'].includes(phase);
+    $('releaseProgress').hidden=!['downloading','verifying'].includes(phase);
+    $('releaseProgress').value=percent;
+    $('releaseStatus').textContent=phase==='downloading'?`${message} · ${percent}%`:message;
+    $('releaseStatus').classList.toggle('problem',phase==='error'||!release.available);
+    $('updateNow').disabled=busy||!release.available||phase==='handedOff';
+    $('updateNow').textContent=({downloading:'下载中…',verifying:'校验中…',permission:'等待授权',ready:'继续安装',
+      launching:'正在打开安装器…',error:'重新下载',handedOff:'已交给系统安装器'})[phase]||'一键更新';
+    $('updateLater').textContent=transfer?(phase==='downloading'?'取消下载':'取消更新'):'稍后再说';
+  }
+  function leaveUpdate() {
+    if(transfer) post('cancelUpdate',{request:transfer});
+    transfer=0;
+    updatePhase='';
+  }
+  function updateProgress(evt) {
+    if(!transfer||evt.request!==transfer||sheet!=='updatePanel') return;
+    if(evt.phase==='error'||evt.phase==='handedOff') transfer=0;
+    updateState(evt.phase,evt.message,evt.percent);
+  }
+  $('updateNow').onclick=()=>{
+    if(sheet!=='updatePanel'||!release?.available||document.hidden||$('updateNow').disabled) return;
+    if(sending) return toast('请等待打印结束后再更新');
+    flush();
+    if(!$('storeWarning').hidden) return toast('草稿尚未保存，请先保存或导出');
+    if(updatePhase==='ready'&&transfer) {
+      updateState('launching','等待系统安装确认…');
+      post('installUpdate',{request:transfer});
+    } else if(!transfer) {
+      transfer=++updateTask;
+      updateState('downloading','正在连接 GitHub');
+      post('downloadUpdate',{request:transfer,check:release.request});
+    }
+  };
+  $('updateLater').onclick=closeSheet;
   $('checkUpdates').onclick=checkUpdates;
   $('dismissUpdate').onclick=()=>{$('newVersion').hidden=true;};
   $('repo').onclick=()=>native?post('openRepo'):window.open($('repo').textContent,'_blank','noopener');
-  $('viewUpdate').onclick=$('versions').onclick=()=>native?post('openVersions',{tag:updateTag}):window.open($('repo').textContent+'/tags','_blank','noopener');
+  $('viewUpdate').onclick=showUpdate;
+  $('updateBrowser').onclick=$('versions').onclick=()=>{
+    if(sheet==='updatePanel') closeSheet();
+    if(native) post('openVersions');else window.open($('repo').textContent+'/releases','_blank','noopener');
+  };
   window.pawEvent=evt=>{
+    if(evt.type==='updateProgress') return updateProgress(evt);
     if(evt.type==='templateFile') return exchange.reply(evt);
     if(evt.type==='updates') return updateReply(evt);
     if(evt.type==='artwork') return designer.artwork(evt);
+    if(evt.type==='gapPhoto') return gapPanel.reply(evt);
     if(evt.type==='calibrationPhoto') {
       if(sheet!=='calPanel'||!pendingPhoto||evt.request!==pendingPhoto.id||pendingPhoto.decoding) return;
       if(!evt.jpeg) return photoFailed(evt.error||'没有选择照片');

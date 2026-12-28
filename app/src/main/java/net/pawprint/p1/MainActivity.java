@@ -50,7 +50,7 @@ import java.util.concurrent.Executors;
 public final class MainActivity extends Activity {
     private static final int ACCESS = 301, EXPORT = 302, EXPORT_LOG = 303, FIRST_PICKER = 304;
     private static final long MAX_JS_INTEGER = (1L << 53) - 1;
-    private static final String PROFILE = "爪印工坊 v1.2.0 · LPAPI 2.2.20261021 · Android API " + Build.VERSION.SDK_INT;
+    private static final String PROFILE = "爪印工坊 v1.3.0 · LPAPI 2.2.20261021 · Android API " + Build.VERSION.SDK_INT;
     private int nextPickerCode = FIRST_PICKER;
     private PhotoRequest pendingPhoto;
     private volatile TemplateRequest pendingTemplate;
@@ -58,8 +58,7 @@ public final class MainActivity extends Activity {
     private static final String ORIGIN = "file:///android_asset/";
     private final ExecutorService fileWriter = Executors.newSingleThreadExecutor();
     private final ExecutorService templateIO = Executors.newSingleThreadExecutor();
-    private final ExecutorService updateIO = Executors.newSingleThreadExecutor();
-    private boolean checking;
+    private final AppUpdates updates = new AppUpdates(this, this::send);
     private ShelfFiles shelf;
     private WebView page;
     private P1Printer printer;
@@ -123,6 +122,7 @@ public final class MainActivity extends Activity {
             }
             @Override public void onPageStarted(WebView view, String url, Bitmap icon) {
                 pageGeneration++;
+                updates.reset();
                 pendingPhoto = null;
                 pendingTemplate = null;
             }
@@ -229,11 +229,13 @@ public final class MainActivity extends Activity {
                 case "connect": printer.connect(msg.getInt("id"), msg.getInt("search")); break;
                 case "disconnect": printer.disconnect(); break;
                 case "sync": printer.state(); break;
-                case "checkUpdates": checkUpdates(requestId(msg)); break;
+                case "checkUpdates": updates.check(requestId(msg)); break;
+                case "downloadUpdate": updates.download(requestId(msg), msg.optLong("check")); break;
+                case "cancelUpdate": updates.cancel(requestId(msg)); break;
+                case "installUpdate": updates.install(requestId(msg)); break;
                 case "openRepo": visit(TagUpdates.REPO); break;
                 case "openVersions":
-                    String tag = msg.optString("tag", "");
-                    visit(TagUpdates.REPO + (TagUpdates.valid(tag) ? "/releases/tag/" + tag : "/tags"));
+                    visit(updates.releasePage());
                     break;
                 case "logs": showLogs(); break;
                 case "exportLogs": exportLogs(); break;
@@ -249,8 +251,9 @@ public final class MainActivity extends Activity {
                 case "permissions": startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                         Uri.parse("package:" + getPackageName()))); break;
                 case "probe": printer.print(null, LabelSpec.probe(msg.getInt("w"), msg.getInt("h"))); break;
-                case "pickCalibration": pickPhoto(msg, false); break;
-                case "pickArtwork": pickPhoto(msg, true); break;
+                case "pickCalibration": pickPhoto(msg, "calibrationPhoto"); break;
+                case "pickGap": pickPhoto(msg, "gapPhoto"); break;
+                case "pickArtwork": pickPhoto(msg, "artwork"); break;
                 case "importTemplate": pickTemplate(msg, false); break;
                 case "exportTemplate": pickTemplate(msg, true); break;
                 case "calibrationPrint": output(msg); break;
@@ -277,38 +280,6 @@ public final class MainActivity extends Activity {
     private void visit(String url) {
         try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); }
         catch (RuntimeException e) { send("notice", "message", "请在浏览器中打开项目仓库"); }
-    }
-
-    // Executed once per editor launch or on explicit request, never from onResume.
-    private void checkUpdates(long id) {
-        if (id == 0) return;
-        if (checking) {
-            send("updates", "request", id, "error", true, "message", "已有检查在进行，请稍后再试");
-            return;
-        }
-        checking = true;
-        int generation = pageGeneration;
-        updateIO.execute(() -> {
-            String current = "", tag = "", message;
-            boolean error = false, newer = false;
-            try {
-                current = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
-                tag = TagUpdates.latest();
-                if (tag.isEmpty()) message = "仓库暂未找到稳定版本标签";
-                else {
-                    newer = TagUpdates.compare(tag, current) > 0;
-                    message = newer ? "发现新版本 " + tag + "，可前往 GitHub 查看" : "当前已是最新版本 · 仓库标签 " + tag;
-                }
-            } catch (IOException | PackageManager.NameNotFoundException | RuntimeException failure) {
-                error = true;
-                message = "暂时无法检查更新，请稍后重试";
-            }
-            Object[] fields = {"request", id, "current", current, "tag", tag, "error", error, "newer", newer, "message", message};
-            runOnUiThread(() -> {
-                checking = false;
-                if (!destroyed && generation == pageGeneration) send("updates", fields);
-            });
-        });
     }
 
     private void scan(boolean request) {
@@ -520,27 +491,27 @@ public final class MainActivity extends Activity {
     private static final class PhotoRequest {
         final int code;
         final long id;
+        final String event;
         final boolean artwork;
         boolean decoding;
 
-        PhotoRequest(int code, long id, boolean artwork) {
+        PhotoRequest(int code, long id, String event) {
             this.code = code;
             this.id = id;
-            this.artwork = artwork;
+            this.event = event;
+            this.artwork = "artwork".equals(event);
         }
-
-        String event() { return artwork ? "artwork" : "calibrationPhoto"; }
     }
 
-    private void pickPhoto(JSONObject msg, boolean artwork) {
+    private void pickPhoto(JSONObject msg, String event) {
         long id = requestId(msg);
         if (id == 0) return;
         if (pendingPhoto != null) {
-            if (pendingPhoto.id == id && pendingPhoto.artwork == artwork) return;
-            send(artwork ? "artwork" : "calibrationPhoto", "request", id, "jpeg", "", "error", "上一张图片还在处理，请稍后再选");
+            if (pendingPhoto.id == id && pendingPhoto.event.equals(event)) return;
+            send(event, "request", id, "jpeg", "", "error", "上一张图片还在处理，请稍后再选");
             return;
         }
-        PhotoRequest request = new PhotoRequest(pickerCode(), id, artwork);
+        PhotoRequest request = new PhotoRequest(pickerCode(), id, event);
         pendingPhoto = request;
         try {
             startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
@@ -553,7 +524,7 @@ public final class MainActivity extends Activity {
 
     private void replyPhoto(PhotoRequest request, String jpeg, String error) {
         // Serialize the large JPEG event on the decoder thread, not in the WebView callback.
-        String script = eventScript(request.event(), "request", request.id, "jpeg", jpeg, "error", error);
+        String script = eventScript(request.event, "request", request.id, "jpeg", jpeg, "error", error);
         runOnUiThread(() -> {
             if (destroyed || pendingPhoto != request) return;
             pendingPhoto = null;
@@ -563,6 +534,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int code, int result, Intent data) {
         super.onActivityResult(code, result, data);
+        if (code == AppUpdates.SOURCES) { updates.permissionReturned(); return; }
         TemplateRequest template = pendingTemplate;
         if (template != null && code == template.code) {
             if (destroyed || !template.waiting) return;
@@ -626,7 +598,13 @@ public final class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        updates.foreground = true;
         if (pageLoaded) handle("{\"action\":\"sync\"}");
+    }
+
+    @Override protected void onPause() {
+        updates.foreground = false;
+        super.onPause();
     }
 
     @Override protected void onSaveInstanceState(Bundle state) {
@@ -647,7 +625,7 @@ public final class MainActivity extends Activity {
         pendingPhoto = null;
         pendingTemplate = null;
         templateIO.shutdown();
-        updateIO.shutdownNow();
+        updates.close();
         printer.dispose();
         fileWriter.shutdown();
         page.removeJavascriptInterface("PawAndroid");

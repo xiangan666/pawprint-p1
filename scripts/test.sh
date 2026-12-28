@@ -4,10 +4,14 @@ cd "$(dirname "$0")/.."
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/classes"
-javac --release 8 -encoding UTF-8 -d "$tmp/classes" app/src/main/java/net/pawprint/p1/{LabelSpec,MaintenanceLog,TagUpdates,TemplateFile,ShelfFiles}.java tests/{LabelSpecTest,MaintenanceLogTest,TagUpdatesTest,TemplateFileTest,ShelfFilesTest}.java
+javac --release 8 -encoding UTF-8 -d "$tmp/classes" \
+  app/src/main/java/net/pawprint/p1/{LabelSpec,MaintenanceLog,TagUpdates,UpdateDownload,ApkIdentity,TemplateFile,ShelfFiles}.java \
+  tests/{LabelSpecTest,MaintenanceLogTest,TagUpdatesTest,UpdateDownloadTest,ApkIdentityTest,TemplateFileTest,ShelfFilesTest}.java
 java -cp "$tmp/classes" net.pawprint.p1.LabelSpecTest
 java -cp "$tmp/classes" net.pawprint.p1.MaintenanceLogTest "$tmp"
 java -cp "$tmp/classes" net.pawprint.p1.TagUpdatesTest
+java -cp "$tmp/classes" net.pawprint.p1.UpdateDownloadTest
+java -cp "$tmp/classes" net.pawprint.p1.ApkIdentityTest
 java -cp "$tmp/classes" net.pawprint.p1.TemplateFileTest
 java -cp "$tmp/classes" net.pawprint.p1.ShelfFilesTest "$tmp"
 if [[ -z "${NODE_PATH:-}" ]]; then
@@ -15,6 +19,8 @@ if [[ -z "${NODE_PATH:-}" ]]; then
   "$tmp/node_modules/.bin/playwright" install chromium --only-shell
   export NODE_PATH="$tmp/node_modules"
 fi
+node tests/gap.cjs
+node tests/gap-ui.cjs
 node tests/studio.cjs
 node tests/symbols.cjs
 node tests/canvas.cjs

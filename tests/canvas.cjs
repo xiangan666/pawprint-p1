@@ -55,9 +55,28 @@ async function updates(browser) {
   assert.equal(await p.innerText('#repo'),'https://github.com/xiangan666/pawprint-p1');
   await click('#checkUpdates');const second=await last('checkUpdates');
   assert.equal(await checks(),2);
-  await event({type:'updates',request:second.request,current:'1.2.0',message:'有更新',newer:true,tag:'v1.10.2'});
+  const offer={type:'updates',request:second.request,current:'1.3.0',message:'有更新',newer:true,tag:'v1.10.2',
+    name:'新版 <b>标题</b>',body:'<img src="https://example.invalid">\n新功能',available:true,size:1048576,publishedAt:'2026-12-28T10:00:00Z'};
+  await event(offer);
   assert.match(await p.innerText('#viewUpdate'),/v1\.10\.2/);
-  await click('#viewUpdate');assert.deepEqual(await last('openVersions'),{action:'openVersions',tag:'v1.10.2'});
+  assert.ok(await p.isVisible('#updatePanel'));assert.equal(await last('downloadUpdate'),undefined);
+  assert.equal(await p.textContent('#releaseNotes'),offer.body);assert.equal(await p.locator('#updatePanel img,#releaseName b').count(),0);
+  assert.match(await p.innerText('#releaseMeta'),/2026.*1\.00 MiB/);
+  await click('#updateLater');await click('#viewUpdate');await click('#updateNow');
+  const start=await last('downloadUpdate');assert.deepEqual(start,{action:'downloadUpdate',request:second.request+1,check:second.request});
+  const progress=(request,phase,message,percent=0)=>event({type:'updateProgress',request,phase,message,percent});
+  await progress(start.request,'downloading','正在下载',58);assert.match(await p.innerText('#releaseStatus'),/58%/);
+  await click('#close');assert.deepEqual(await last('cancelUpdate'),{action:'cancelUpdate',request:start.request});
+  await click('#viewUpdate');await click('#updateNow');const retry=await last('downloadUpdate');
+  await progress(start.request,'ready','过期');assert.ok(await p.isDisabled('#updateNow'));
+  await progress(retry.request,'error','SHA-256 不匹配');assert.match(await p.innerText('#releaseStatus'),/不匹配/);
+  await click('#updateNow');const {request}=await last('downloadUpdate');
+  for(const phase of ['verifying','permission']) {await progress(request,phase,'处理中',100);assert.ok(await p.isDisabled('#updateNow'));}
+  await progress(request,'ready','授权成功');assert.equal(await last('installUpdate'),undefined);await click('#updateNow');
+  assert.deepEqual(await last('installUpdate'),{action:'installUpdate',request});
+  await progress(request,'handedOff','等待系统确认');assert.ok(await p.isDisabled('#updateNow'));await click('#close');
+  await click('#checkUpdates');await event({...offer,request:(await last('checkUpdates')).request,available:false});
+  assert.ok(await p.isDisabled('#updateNow'));await click('#updateBrowser');assert.deepEqual(await last('openVersions'),{action:'openVersions'});
   await click('#dismissUpdate');await click('#repo');assert.deepEqual(await last('openRepo'),{action:'openRepo'});
   await click('#autoUpdates');await p.reload();assert.equal(await checks(),0);
   await tab('settings');assert.ok(!await p.isChecked('#autoUpdates'));

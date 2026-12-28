@@ -88,7 +88,9 @@
         text(d,25,[158,173,191,34],[98,317,188,36],reverse);break;
       case 'chat': {
         const y=tall?156:116;
-        rect(box([143,16,226,127],[32,15,320,126]),32,5);
+        // Staggered borders occupy two stroke widths. Keep a blank dot even
+        // when the first row of a CJK text box is inked after rounding.
+        rect(box([143,13,226,130],[32,15,320,126]),32,5);
         if(tall) pen([82,134,62,31],[438,0,0,1000,1000,0],5);
         else pen([124,91,29,28],[775,0,0,1000,1000,790],5);
         text(a,45,[151,28,210,56],[46,29,292,56]);
@@ -319,7 +321,7 @@
       }
       case 'progress': {
         frame(13);const y=tall?240:133;
-        text(a,27,[29,21,232,32],null,left);
+        text(a,27,[29,22,232,33],null,left);
         for(let i=0;i<3;i++) dot(298+i*23,37,11);
         rule(16,61,352);
         hero([39,66,75,61],[104,69,176,102]);
@@ -335,7 +337,7 @@
       }
       case 'file': {
         pen([16,18,352,53],[0,1000,0,0,421,0,524,790,1000,790],4);
-        text(a,24,[24,22,147,33]);
+        text(a,24,[24,25,147,34]);
         rect([16,61,352,H-78],7,4);
         hero([27,84,99,108],[98,76,188,129]);
         text(b,41,[141,76,210,60],[22,211,340,63]);

@@ -1,11 +1,14 @@
 """Check the actual deliverable, including byte-for-byte offline assets."""
 from pathlib import Path
 from zipfile import ZipFile
+import subprocess
 import sys
 
 root = Path(__file__).resolve().parents[1]
 assets = root / 'app/src/main/assets'
-apk = Path(sys.argv[1]) if len(sys.argv) > 1 else root / 'build/PawPrint-P1-v1.2.0.apk'
+apk = Path(sys.argv[1]) if len(sys.argv) > 1 else root / 'build/PawPrint-P1-v1.3.0.apk'
+badging = subprocess.check_output(['aapt2', 'dump', 'badging', str(apk)], text=True)
+assert "package: name='net.pawprint.p1' versionCode='9' versionName='1.3.0'" in badging, badging[:200]
 with ZipFile(apk) as z:
     assert z.testzip() is None
     names = set(z.namelist())
@@ -20,13 +23,19 @@ with ZipFile(apk) as z:
                    b'Lnet/pawprint/p1/CalibrationPhoto;', b'pickCalibration', b'calibrationPhoto',
                    b'pickArtwork', b'artwork', b'shelfGet', b'shelfPut', b'shelfRemove',
                    b'importTemplate', b'exportTemplate', b'checkUpdates', b'openVersions',
-                   b'https://api.github.com/repos/xiangan666/pawprint-p1/tags'):
+                   b'pickGap', b'gapPhoto', b'downloadUpdate', b'cancelUpdate', b'installUpdate',
+                   b'getPackageArchiveInfo', b'canRequestPackageInstalls', b'getApkContentsSigners',
+                   b'Lnet/pawprint/p1/UpdateFileProvider;', b'application/vnd.android.package-archive',
+                   b'https://api.github.com/repos/xiangan666/pawprint-p1/releases'):
         assert symbol in dex, symbol
     manifest = z.read('AndroidManifest.xml')
     encodings = ['utf-16-le', 'utf-8']
     assert any('android.permission.INTERNET'.encode(e) in manifest for e in encodings)
+    assert any('android.permission.REQUEST_INSTALL_PACKAGES'.encode(e) in manifest for e in encodings)
+    assert any('net.pawprint.p1.updates'.encode(e) in manifest for e in encodings)
+    assert {'assets/gap.js', 'assets/gap-panel.js'} <= names
     assert b"connect-src 'none'" in z.read('assets/index.html')
     for encoding in encodings:
-        for perm in ['READ_EXTERNAL_STORAGE','WRITE_EXTERNAL_STORAGE','READ_MEDIA_IMAGES','CAMERA','REQUEST_INSTALL_PACKAGES']:
+        for perm in ['READ_EXTERNAL_STORAGE','WRITE_EXTERNAL_STORAGE','READ_MEDIA_IMAGES','CAMERA','INSTALL_PACKAGES']:
             assert ('android.permission.'+perm).encode(encoding) not in manifest
-    print(f'APK: {len(files)} assets identical to source, LPAPI + native tag check, no camera/media/install permissions.')
+    print(f'APK v1.3.0 (9): {len(files)} identical assets, LPAPI, system-confirmed updates, no camera/media/silent install permissions.')
