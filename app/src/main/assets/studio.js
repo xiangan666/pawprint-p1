@@ -6,10 +6,9 @@
   const cal=window.PawCalibration;
   const D=window.PawDesign,shelf=PawShelf(native);
   const post = (action, extra={}) => native && native.post(JSON.stringify({action,...extra}));
-  const sample = {name:'无线机械键盘',number:'ZC-2026-001',dept:'设计部',owner:'林小满',place:'A 座 302',title:'固定资产',code:''};
+  const {sample,classic:templates}=PawPresets;
   const recommended = {qualityVersion:1,light:false,density:8,speed:1,standardDensity:8,standardSpeed:1,lightDensity:6,lightSpeed:1};
   const defaults = {...recommended,gap100:300,shiftDots:0,contentScale:1,offsetX:0,offsetY:0,alignedWith:''};
-  const templates = {cat:'猫咪工牌',grid:'经典表格',bar:'条码档案',minimal:'简约大字'};
   const presets = [[48,30],[40,30],[40,25],[30,20],[48,40],[40,40]];
   const range = (v,min,max,alt) => Number.isInteger(v) && v>=min && v<=max ? v : alt;
   let toastId, tab='edit', sheet='', onConfirm, onCancel, focusBefore;
@@ -197,7 +196,7 @@
     $('warning').textContent=report.error||report.warning||'';
     $('warning').hidden=!$('warning').textContent;
   }
-  const designer=PawDesigner({toast,confirmAction,post,changed});
+  const designer=PawDesigner({toast,confirmAction,post,changed,openParts:()=>gallery.openParts()});
   function changeTab(next) {
     flush();
     if(next!=='edit'&&tab==='edit') designer.pause();
@@ -244,21 +243,20 @@
     });
   }
   $('newLabel').onclick=$('blankCanvas').onclick=()=>applyDesign(D.blank(cfg.w,cfg.h));
-  const builtins=[];
-  for(const [where,names] of [['templates',PawPresets.names],['classic',templates]]) {
-    for(const [id,title] of Object.entries(names)) {
-      const btn=make('button',''),thumb=make('canvas','');btn.dataset.template=id;
-      btn.append(thumb,make('span','',title));$(where).append(btn);
-      builtins.push(()=>{
-        const design=where==='classic'?D.fromStock(id,cfg.w,cfg.h,sample):PawPresets.make(id,cfg.w,cfg.h);
-        draw(thumb,{...cfg,design});
-        btn.onclick=()=>applyDesign(design);
-      });
-    }
-  }
+  const gallery=PawGallery({make,icon,draw,showSheet,applyDesign,getCfg:()=>cfg,
+    insert:items=>{
+      if(!designer.insertParts(items)) return;
+      closeSheet();changeTab('edit');
+      toast(items.length===1?'已加入画布':`已加入 ${items.length} 个元素，可在属性中拆分`);
+    }});
+  let personal=false;
   function thumbnails() {
-    builtins.forEach(build=>build());renderDesigns();
+    $('builtinLibrary').hidden=personal;$('personalLibrary').hidden=!personal;
+    $('discover').setAttribute('aria-pressed',!personal);$('myDesigns').setAttribute('aria-pressed',personal);
+    if(personal) renderDesigns();else gallery.render();
   }
+  $('discover').onclick=()=>{personal=false;thumbnails();};
+  $('myDesigns').onclick=()=>{personal=true;thumbnails();};
   function unique(base,list=designs) {
     return PawExchange.names(list)(base);
   }
@@ -341,8 +339,8 @@
   };
   function topOf(id) {document.querySelector('#'+id+' .panel-body').scrollTop=0;}
   function resetDesignList() {
-    templatePage=0;$('templateSearch').value='';batch=false;selected.clear();
-    if(tab==='styles') renderDesigns();topOf('styles');
+    personal=true;templatePage=0;$('templateSearch').value='';batch=false;selected.clear();
+    if(tab==='styles') thumbnails();topOf('styles');
   }
   $('batchMode').onclick=()=>{batch=!batch;selected.clear();renderDesigns();};
   $('templateSearch').oninput=()=>{templatePage=0;renderDesigns();};

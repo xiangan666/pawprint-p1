@@ -8,17 +8,23 @@
   <title>爪印工坊 · 自由标签打印</title>
   <link rel="stylesheet" href="studio.css">
   <link rel="stylesheet" href="designer.css">
+  <link rel="stylesheet" href="gallery.css">
   <script defer src="lib/qrcode.js"></script>
   <script defer src="lib/JsBarcode.code128.min.js"></script>
   <script defer src="calibration.js"></script>
   <script defer src="label.js"></script>
+  <script defer src="pals.js"></script>
+  <script defer src="curios.js"></script>
   <script defer src="art.js"></script>
   <script defer src="design.js"></script>
   <script defer src="portable.js"></script>
   <script defer src="shelf.js"></script>
   <script defer src="exchange.js"></script>
+  <script defer src="stories.js"></script>
+  <script defer src="layouts.js"></script>
   <script defer src="presets.js"></script>
   <script defer src="raster.js"></script>
+  <script defer src="gallery.js"></script>
   <script defer src="inspector.js"></script>
   <script defer src="designer.js"></script>
   <script defer src="studio.js"></script>
@@ -65,15 +71,17 @@
         <button id="importTemplate"><svg><use href="#folder"/></svg>导入模板 / 多选</button>
       </div>
       <input id="templateFile" type="file" multiple hidden>
+      <div id="librarySwitch" class="cal-options" role="group" aria-label="模板来源">
+        <button id="discover" aria-pressed="true">创意模板</button><button id="myDesigns" aria-pressed="false">我的模板</button>
+      </div>
+      <div id="builtinLibrary"></div>
+      <div id="personalLibrary" hidden>
       <div class="design-heading"><strong>我的模板 <small id="designCount"></small></strong><button id="batchMode" hidden>批量导出</button></div>
       <input type="search" id="templateSearch" placeholder="搜索我的模板" aria-label="搜索我的模板" hidden>
       <div class="batch-tools" id="batchTools" hidden><button id="selectAll">全选</button><span id="batchStatus"></span><button id="batchExport">导出选中</button></div>
       <div id="designList"></div>
       <div class="pager" id="templatePages" hidden></div>
-      <div class="design-heading"><strong>日常精选</strong><small>点击套用，每个元素都能改</small></div>
-      <div class="templates" id="templates"></div>
-      <div class="design-heading"><strong>经典工牌与档案</strong><small>保留旧版样式</small></div>
-      <div class="templates" id="classic"></div>
+      </div>
       <p class="hint">套用后编辑的是副本。保存为新模板或主动更新时，才会写入模板库。</p>
     </div>
   </section>
@@ -126,7 +134,7 @@
       <p class="hint">正数向右、向下，负数向左、向上。位置归零保留校准。缩放 65%–135%。还原全部参数会清除所有纸型的校准。</p>
       <div class="links"><button id="resetSettings"><svg><use href="#reset"/></svg>还原全部参数</button></div>
       <section class="about" aria-label="关于爪印工坊">
-        <div class="row"><strong>关于爪印工坊</strong><span id="version">v1.1.0</span></div>
+        <div class="row"><strong>关于爪印工坊</strong><span id="version">v1.2.0</span></div>
         <p>作者：相安<br>邮箱：3199912548@qq.com</p>
         <button id="repo">https://github.com/xiangan666/pawprint-p1<svg><use href="#next"/></svg></button>
         <label class="row switch"><strong>自动检查更新</strong><span>每次启动时</span><input id="autoUpdates" type="checkbox" checked></label>
@@ -177,6 +185,24 @@
 <div id="backdrop" hidden>
   <section class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
     <div class="sheetHead"><h2 id="sheetTitle"></h2><button id="close" class="round" aria-label="关闭"><svg><use href="#x"/></svg></button></div>
+    <div class="sheetBody" id="storyPreview" hidden>
+      <canvas class="story-paper" id="storyPaper" aria-label="当前尺寸的模板预览"></canvas>
+      <p id="storySummary" class="hint"></p>
+      <div class="pair"><button id="takeApart">只取元素</button><button id="useStory" class="primary">套用模板</button></div>
+      <button id="anotherStory" class="log-link">再抽一张</button>
+    </div>
+    <div class="sheetBody" id="partsGallery" hidden></div>
+    <div class="sheetBody" id="storyParts" hidden>
+      <div class="part-head">
+        <div id="partsTop">
+          <canvas id="partsPaper" aria-label="选中元素预览"></canvas>
+          <div><button id="changeStory">换个模板</button><strong id="partTitle"></strong><small id="partCount" role="status"></small></div>
+        </div>
+        <div id="partTools" class="batch-tools"><button id="decorOnly">选装饰</button><button id="allParts">全选</button><button id="insertParts" disabled>加入画布</button></div>
+      </div>
+      <p id="partsInfo" class="hint">按原位置添加，不替换草稿。多选自动组合，可拆分、可撤销。</p>
+      <div id="partsList"></div>
+    </div>
     <div class="sheetBody" id="devices" hidden>
       <p id="deviceHint" class="hint"></p>
       <div id="printers"></div>

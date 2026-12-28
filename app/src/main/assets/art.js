@@ -45,6 +45,12 @@
     lock:['锁定','M6 10H18Q20 10 20 12V19Q20 21 18 21H6Q4 21 4 19V12Q4 10 6 10Z M7 10V7A5 5 0 0 1 17 7V10M12 15V17.3',oval(12,14.8,1.6)]
   };
 
+  const groups={'基础':Object.keys(art)};
+  Object.assign(art,PawPals(oval),PawCurios(oval));
+  groups['萌友']='boss puppy bun panda hamster duck fish dino penguin ghost alien robot bear frog capy whale'.split(' ');
+  groups['美食']='loaf coffee cake pudding rice peach berry noodle boba candy'.split(' ');
+  groups['旅行']='train jet rocket planet moon sun cloud rainbow tent peak camera film tape game'.split(' ');
+  groups['好物']='mail book pencil trophy crown medal potion clover cactus mushroom lantern fireworks'.split(' ');
   const icons=Object.create(null), paths=new Map();
   for(const [key,[label]] of Object.entries(art)) icons[key]=label;
   Object.freeze(icons);
@@ -175,5 +181,5 @@
     } finally { ctx.restore(); }
   }
 
-  window.PawArt={icons,icon,sample,photo,valid};
+  window.PawArt={icons,groups,icon,sample,photo,valid};
 })();

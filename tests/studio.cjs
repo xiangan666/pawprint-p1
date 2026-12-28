@@ -104,15 +104,18 @@ async function test(browser) {
   assert.equal((await calls('scan')).length,0); assert.match(await page.innerText('#warning'),/可打印/);
   await tap('[data-tab=styles]');
   assert.equal(await page.locator('.panel:visible').count(),1);
-  assert.equal(await page.locator('#templates [data-template]:visible').count(),8);
-  assert.deepEqual(await page.locator('#classic [data-template]:visible').evaluateAll(nodes=>nodes.map(n=>n.dataset.template).sort()),
-    ['bar','cat','grid','minimal']);
+  assert.equal(await page.locator('#templates [data-template]:visible').count(),12);
   await screen('templates');
-  await tap('#classic [data-template=grid]');
+  await tap('#builtinLibrary [data-theme=日常]');
+  assert.equal(await page.locator('#templates [data-template]:visible').count(),8);
+  await tap('#builtinLibrary [data-theme=经典]');
+  assert.deepEqual(await page.locator('#templates [data-template]:visible').evaluateAll(nodes=>nodes.map(n=>n.dataset.template).sort()),
+    ['bar','cat','grid','minimal']);
+  await tap('#templates [data-template=grid]');await tap('#useStory');
   await editItem('text','固定资产'); await setValue('网络设备');
-  await tap('[data-tab=styles]'); await tap('#classic [data-template=cat]'); await tap('#cancel');
+  await tap('[data-tab=styles]'); await tap('#templates [data-template=cat]'); await tap('#useStory'); await tap('#cancel');
   await editItem('text','网络设备');
-  await tap('[data-tab=styles]'); await tap('#classic [data-template=cat]'); await tap('#yes');
+  await tap('[data-tab=styles]'); await tap('#templates [data-template=cat]'); await tap('#useStory'); await tap('#yes');
   await editItem('text','固定资产'); await setValue('资产铭牌');
   await tap('[data-pane=add]'); await screen('editor');
   await tap('[data-tab=print]');

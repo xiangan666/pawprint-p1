@@ -4,8 +4,39 @@
   'use strict';
   const names={pantry:'厨房收纳',buddy:'童趣姓名贴',brew:'茶饮杯贴',price:'价格吊牌',
     gift:'礼物寄语',trip:'行李寄存',card:'扫码名片',care:'易碎提醒'};
+  const daily=Object.keys(names),stories=new Map(PawStories.map(story=>[story.id,story]));
+  for(const {id,name} of PawStories) names[id]=name;
+  const classic={cat:'猫咪工牌',grid:'经典表格',bar:'条码档案',minimal:'简约大字'};
+  const sample={name:'无线机械键盘',number:'ZC-2026-001',dept:'设计部',owner:'林小满',place:'A 座 302',title:'固定资产',code:''};
+  const catalog=[...PawStories,...[...daily,...Object.keys(classic)].map(id=>({
+    id,name:names[id]||classic[id],theme:daily.includes(id)?'日常':'经典',tags:({gift:'蝴蝶结 手绘',trip:'行李箱 手绘 旅行',price:'条码'})[id]||''
+  }))];
+
+  // These are examples only. Do not change the legacy document migration or
+  // substitute a shorter number in an existing label to make its code fit.
+  function example(id,w,h) {
+    const d=PawDesign.fromStock(id,w,h,id==='bar'?{...sample,number:'260801'}:sample);
+    if(id==='bar') {
+      // Frame the description, not the barcode: leave both ends of every
+      // scan line blank, even for readers that start at the edge of the page.
+      const frame=d.items.find(e=>e.kind==='rect');
+      frame.h=d.items.find(e=>e.kind==='bar').y-frame.y-2;
+      const summary=d.items.filter(e=>e.kind==='text'&&e.y<frame.y+frame.h).pop();
+      summary.y=Math.min(summary.y,frame.y+frame.h-2*frame.stroke-2-summary.h);
+    }
+    for(const e of d.items) if(e.kind==='text'&&e.size<12) {
+      e.size=12;
+      // At 30 mm the three-character column heading just exceeds 36 dots
+      // with font hinting. Use one dot of padding on each side of the cell.
+      if(id==='grid'&&e.w===36) {e.x--;e.w+=2;}
+      if(e.h<14) { e.y-=Math.round((14-e.h)/2);e.h=14;PawDesign.fit(e,d); }
+    }
+    return d;
+  }
 
   function make(id,w=48,h=30) {
+    if(stories.has(id)) return PawStoryDesign(stories.get(id),w,h);
+    if(Object.prototype.hasOwnProperty.call(classic,id)) return example(id,w,h);
     const doc=PawDesign.blank(w,h),tall=w<h*1.1;
     const sx=w/48,sy=h/(tall?60:30),s=Math.min(sx,sy*1.12);
     // Round edges, not widths, so neighbouring boxes keep their shared edge.
@@ -116,5 +147,5 @@
     }
     return doc;
   }
-  window.PawPresets={names,make};
+  window.PawPresets={names,make,daily,classic,catalog,sample};
 })();

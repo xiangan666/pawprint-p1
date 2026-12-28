@@ -55,7 +55,7 @@ async function updates(browser) {
   assert.equal(await p.innerText('#repo'),'https://github.com/xiangan666/pawprint-p1');
   await click('#checkUpdates');const second=await last('checkUpdates');
   assert.equal(await checks(),2);
-  await event({type:'updates',request:second.request,current:'1.1.0',message:'有更新',newer:true,tag:'v1.10.2'});
+  await event({type:'updates',request:second.request,current:'1.2.0',message:'有更新',newer:true,tag:'v1.10.2'});
   assert.match(await p.innerText('#viewUpdate'),/v1\.10\.2/);
   await click('#viewUpdate');assert.deepEqual(await last('openVersions'),{action:'openVersions',tag:'v1.10.2'});
   await click('#dismissUpdate');await click('#repo');assert.deepEqual(await last('openRepo'),{action:'openRepo'});
@@ -148,7 +148,7 @@ async function editor(browser) {
   assert.equal(await p.evaluate(()=>calls.filter(c=>c.action==='checkUpdates').length),1);
   await click('#save');await click('#saveTemplate');await submit('入场票');await click('#save');await submit('第一排');
   await p.reload();assert.deepEqual(await doc(),design);assert.equal(await snap(),bitmap);
-  await tab('styles');await click('[data-library=copy]');await submit('票根');
+  await tab('styles');await click('#myDesigns');await click('[data-library=copy]');await submit('票根');
   await click('[data-library=rename]');await submit('检票');assert.deepEqual(await names(),['检票','入场票']);
   await click('[data-library=remove]');await click('#cancel');assert.equal((await names()).length,2);
   await click('[data-library=remove]');await click('#yes');assert.deepEqual(await names(),['入场票']);
@@ -206,7 +206,7 @@ async function library(browser,content) {
   await p.reload();
   assert.deepEqual(await p.evaluate(()=>gets.filter(k=>/^[td]/.test(k))),[]);
   assert.deepEqual(await p.evaluate(()=>puts),['root']);
-  await tab('styles');assert.equal(await p.locator('.design-card').count(),8);
+  await tab('styles');await click('#myDesigns');assert.equal(await p.locator('.design-card').count(),8);
   await click('#batchMode');await click('.design-pick');await click('#templatePages button:last-child');await click('.design-pick');
   assert.match(await p.innerText('#batchStatus'),/2 份/);
   await fill('#templateSearch','北区');await click('#selectAll');assert.match(await p.innerText('#batchStatus'),/20 份/);
@@ -240,7 +240,7 @@ async function library(browser,content) {
 
 async function portable(browser,content) {
   const {p,tab,click}=await open(browser,null,false);
-  const issues=await p.evaluate(content=>{
+  const {issues,renders}=await p.evaluate(content=>{
     const P=PawPortable,D=PawDesign,issues=[];
     const rejects=(name,fn)=>{try {fn();issues.push(name);} catch {}};
     for(const [k,mutate] of Object.entries({
@@ -259,15 +259,16 @@ async function portable(browser,content) {
     rejects('expanded import',()=>P.decodeMany(JSON.stringify(pack)));
     const budget={expanded:48*1024*1024-1};rejects('cumulative',()=>P.decodeMany(content,budget));
     if(budget.expanded!==48*1024*1024-1) issues.push('budget');
-    for(const [w,h] of [[30,20],[40,25],[48,30],[30,60],[48,60]]) for(const [id,name] of Object.entries(PawPresets.names)) {
+    let renders=0;
+    for(const [w,h] of [[30,20],[40,25],[48,30],[30,60],[48,60]]) for(const {id,name} of PawPresets.catalog) {
       const d=PawPresets.make(id,w,h),saved=P.decode(P.encode(name,d)).design;
       for(const light of [true,false]) {
         const c=document.createElement('canvas');
-        const info=PawLabel.render(c,{},{template:'custom',design:saved,w,h,light});
+        const info=PawLabel.render(c,{},{template:'custom',design:saved,w,h,light});renders++;
         if(info.error||info.warning) issues.push([id,w,h,light,info.error,info.warning]);
       }
     }
-    return issues;
+    return {issues,renders};
   },content);
   assert.deepEqual(issues,[]);
   await tab('styles');await p.setInputFiles('#templateFile',[
@@ -276,8 +277,9 @@ async function portable(browser,content) {
     {name:'c.txt',mimeType:'text/plain',buffer:Buffer.from([0xff])}
   ]);
   await p.waitForSelector('#batchForm');assert.match(await p.innerText('#batchHelp'),/2 个模板.*1 个重名副本/);
-  await click('#importSubmit');await p.reload();await tab('styles');assert.equal(await p.locator('.design-card').count(),2);
-  await p.close();console.log('Template schema, expanded limits, 80 sample renders and browser multi-file fallback: OK');
+  await click('#importSubmit');assert.ok(await p.isVisible('#personalLibrary'));
+  await p.reload();await tab('styles');await click('#myDesigns');assert.equal(await p.locator('.design-card').count(),2);
+  await p.close();console.log(`Template schema, expanded limits, ${renders} sample renders and browser multi-file fallback: OK`);
 }
 
 (async()=>{

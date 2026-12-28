@@ -50,7 +50,7 @@ import java.util.concurrent.Executors;
 public final class MainActivity extends Activity {
     private static final int ACCESS = 301, EXPORT = 302, EXPORT_LOG = 303, FIRST_PICKER = 304;
     private static final long MAX_JS_INTEGER = (1L << 53) - 1;
-    private static final String PROFILE = "爪印工坊 v1.1.0 · LPAPI 2.2.20261021 · Android API " + Build.VERSION.SDK_INT;
+    private static final String PROFILE = "爪印工坊 v1.2.0 · LPAPI 2.2.20261021 · Android API " + Build.VERSION.SDK_INT;
     private int nextPickerCode = FIRST_PICKER;
     private PhotoRequest pendingPhoto;
     private volatile TemplateRequest pendingTemplate;

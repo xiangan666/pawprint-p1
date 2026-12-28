@@ -14,8 +14,8 @@
       next.set(base,n);used.add(name);return name;
     };
   }
-  function pager(id,list,page,go) {
-    const target=$(id),size=8,pages=Math.max(1,Math.ceil(list.length/size));
+  function pager(id,list,page,go,size=8) {
+    const target=$(id),pages=Math.max(1,Math.ceil(list.length/size));
     page=Math.min(page,pages-1);target.replaceChildren();target.hidden=pages===1;
     if(pages>1) {
       function button(label,index) {

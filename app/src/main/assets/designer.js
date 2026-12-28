@@ -7,7 +7,7 @@
   const ui=$('designer'),view=$('viewport'),board=$('board'),surface=$('artboard'),panel=$('inspector');
   const toggle=(btn,value)=>btn.setAttribute('aria-pressed',String(value));
   const px=n=>n+'px';
-  window.PawDesigner=({toast,confirmAction,changed,post})=>{
+  window.PawDesigner=({toast,confirmAction,changed,post,openParts})=>{
     let doc,light,at=-1,pane='add',zoom=1,pan=false,pen=false,penSize=3;
     let grid=false,snap=false,editKey,pending,drag,pinch,repaint=0,seq=Date.now(),lastTap;
     const undo=[],redo=[],touches=new Map(),extra=new Set();
@@ -78,6 +78,36 @@
         at=doc.items.push(item)-1; pane='props'; multi=pen=pan=false; extra.clear();
       });
       if(focus) { $('prop-value')?.focus(); $('prop-value')?.select(); }
+    }
+    function insertParts(items) {
+      if(drag||!items.length) return false;
+      const start=doc.items.length;
+      if(start+items.length>D.limit) {
+        toast(`画布最多 ${D.limit} 层，还能加入 ${D.limit-start} 层`);return false;
+      }
+      // One history entry. Preserve links inside this selection but never link
+      // to a field on the user's draft (even when the displayed value matches).
+      const used=D.fields(doc),bindings=new Map(),id=D.groupId(doc);
+      const copies=items.map(item=>{
+        const e={...item};delete e.group;delete e.locked;delete e.hidden;
+        if(items.length>1) e.group=id;
+        if(e.bind) {
+          if(!bindings.has(e.bind)) {
+            let name=e.bind,n=2;
+            while(used.has(name)) {
+              const suffix=' '+n++;name=PawExchange.clip(e.bind,24-suffix.length)+suffix;
+            }
+            used.set(name,e.value);bindings.set(e.bind,name);
+          }
+          e.bind=bindings.get(e.bind);
+        }
+        return e;
+      });
+      change(()=>{
+        doc.items.push(...copies);mark(copies.map((_,i)=>start+i));
+        pane='props';multi=pen=pan=false;
+      });
+      return true;
     }
     function operate(action) {
       const e=active();
@@ -151,7 +181,7 @@
         button.textContent=({add:'＋ 元素',props:'属性',move:'排版',layers:`图层 ${doc.items.length}`})[button.dataset.pane];
       }
       panel.replaceChildren();
-      PawInspector({panel,pane,doc,toast,at,extra,pen,penSize,select,flag,insert,change,operate,nudge,mode,
+      PawInspector({panel,pane,doc,toast,at,extra,pen,penSize,select,flag,insert,change,operate,nudge,mode,openParts,
         drawMode:on=>{pen=on;pan=false;at=-1;extra.clear();refresh();},
         thickness:n=>{penSize=n;},pick});
       panel.scrollTop=pos;
@@ -407,6 +437,6 @@
     function resume(cfg) {
       light=cfg.light;sizeView();render();
     }
-    return {open,pause,resume,back,artwork};
+    return {open,pause,resume,back,artwork,insertParts};
   };
 })();

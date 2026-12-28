@@ -173,7 +173,7 @@ async function main() {
   const browser=await chromium.launch({args:['--no-sandbox','--disable-dev-shm-usage']});
   try {
     const page=await browser.newPage({offline:true});
-    for(const file of ['lib/qrcode.js','lib/JsBarcode.code128.min.js','calibration.js','label.js','art.js','design.js','raster.js'])
+    for(const file of ['lib/qrcode.js','lib/JsBarcode.code128.min.js','calibration.js','label.js','pals.js','curios.js','art.js','design.js','raster.js'])
       await page.addScriptTag({path:path.resolve(__dirname,'../app/src/main/assets',file)});
     async function print(source,cfg={},label={},omitQR=false) {
       const result=await page.evaluate(render,{source,cfg,label,omitQR});

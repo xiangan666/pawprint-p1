@@ -18,3 +18,4 @@ fi
 node tests/studio.cjs
 node tests/symbols.cjs
 node tests/canvas.cjs
+node tests/creative.cjs

@@ -30,7 +30,7 @@
     else {c.scale(56/24,56/24);c.lineWidth=1.8;c.stroke(new Path2D(glyphs[key]));}
     b.prepend(canvas); return b;
   }
-  window.PawInspector=({panel,pane,doc,at,extra,pen,penSize,select,flag,insert,change,operate,nudge,mode,drawMode,thickness,pick,toast})=>{
+  window.PawInspector=({panel,pane,doc,at,extra,pen,penSize,select,flag,insert,change,operate,nudge,mode,drawMode,thickness,pick,toast,openParts})=>{
     const e=doc.items[at],W=doc.w*8,H=doc.h*8;
     const grouped=!!e?.group&&[...extra].every(i=>doc.items[i].group===e.group);
     const row=(cls='d-row',text)=>{const r=node('div',cls,text); panel.append(r); return r;};
@@ -124,11 +124,18 @@
       label.append(out,input);parent.append(label);
     }
     function icons(replace) {
-      const list=row('d-tiles d-icons');
-      for(const [key,name] of Object.entries(PawArt.icons)) {
-        const b=collection(list,key,name,()=>replace?set('icon',key):insert('icon',{icon:key}),true);
-        if(replace) b.setAttribute('aria-pressed',String(e.icon===key));
+      const tabs=row('icon-groups'),list=row('d-tiles d-icons');
+      function show(name) {
+        for(const b of tabs.children) b.setAttribute('aria-pressed',String(b.dataset.icons===name));
+        list.replaceChildren();
+        for(const key of PawArt.groups[name]) {
+          const b=collection(list,key,PawArt.icons[key],()=>replace?set('icon',key):insert('icon',{icon:key}),true);
+          if(replace) b.setAttribute('aria-pressed',String(e.icon===key));
+        }
       }
+      const names=Object.keys(PawArt.groups);
+      for(const name of names) button(tabs,'icons',name,()=>show(name)).dataset.icons=name;
+      show(replace?names.find(n=>PawArt.groups[n].includes(e.icon)):names[0]);
     }
     function grouping(line) {
       const key=grouped?'ungroup':'group';
@@ -160,6 +167,8 @@
         range(row(),'penSize','笔粗 · 点',1,16,penSize,thickness);
         button(row(),'endPen','结束手绘',()=>drawMode(false));return;
       }
+      const parts=button(panel,'parts','模板拆件',openParts);
+      parts.append(node('small','',`从 ${PawPresets.catalog.length} 款模板里挑元素  ›`));
       title('基础元素');
       const tiles=row('d-tiles');
       collection(tiles,'text','文字',()=>insert('text',{},true));
