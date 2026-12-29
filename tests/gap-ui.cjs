@@ -5,6 +5,7 @@ const {pathToFileURL}=require('node:url');
 const {chromium}=require('playwright');
 const {jpegjs}=require('playwright-core/lib/utilsBundle');
 const {photo}=require('./gap.cjs');
+const {start,saveBoard}=require('./legacy-helpers.cjs');
 
 // Send real JPEG bytes through the native bridge; no mock for image decoding,
 // detection, painting, or the shelf transaction.
@@ -60,6 +61,7 @@ async function run(browser) {
       .filter(el=>el.scrollWidth>el.clientWidth+1).map(el=>el.id||el.className)),[]);
   };
   await page.goto(url,{waitUntil:'networkidle'});
+  await start(page);
   assert.deepEqual(errors,[]);
   assert.match(await page.locator('footer').ariaSnapshot(),/设置/);
   await state(7); await tap('settingsOpen'); await tap('gapOpen');
@@ -95,9 +97,10 @@ async function run(browser) {
   assert.deepEqual(await db(),original);
   assert.equal(await page.evaluate(()=>writes),1,'review must not write the shelf');
   await tap('gapApply'); await cleared();
-  const expected={...original,cfg:{...original.cfg,gap100}};
+  const cfg={...original.cfg,gap100};
+  const expected={...original,cfg,boards:original.boards.map(b=>b.id===original.printId?{...b,cfg}:b)};
   assert.deepEqual(await db(),expected);
-  await page.reload(); await state(7); await tap('settingsOpen');
+  await page.reload(); await start(page); await state(7); await tap('settingsOpen');
   assert.equal(await page.inputValue('#gap100'),(gap100/100).toFixed(2));
   await tap('gapOpen');
   for(const bad of ['not-an-image',jpeg({gap:0,cutLine:.5,scale:8}),jpeg({count:2}),jpeg({gap:[1,2]}),jpeg({gap:12})]) {
@@ -137,9 +140,21 @@ async function run(browser) {
   await tap('gapOpen'); await send(await pick()); await review();
   await page.evaluate(()=>document.getElementById('paperSettings').click()); await cleared();
   assert.deepEqual(await db(),expected);
-  await page.fill('#w','40'); await tap('applySize'); assert.equal((await db()).cfg.gap100,gap100);
+  await page.fill('#w','40'); await tap('applySize'); assert.deepEqual(await db(),expected);
+  await saveBoard(page);
+  const resized=await db();
+  assert.deepEqual([resized.cfg.w,resized.cfg.gap100],[40,gap100]);
+  await page.locator('[data-tool=text]').tap(); await page.fill('#prop-value','尚未发布');
+  await page.locator('#prop-value').blur(); await tap('settingsOpen');
+  await page.fill('#density','9');
   for(const s of ['','-0.1','10.01','1.234','1e0','NaN','+0','12']) await manual(s,gap100);
   await manual('0',0); await manual('10.00',1000); await manual('0.01',1); await manual('2.39',239);
+  const settings=await db();
+  assert.deepEqual([settings.cfg.density,settings.cfg.gap100],[9,239]);
+  assert.deepEqual(settings.cfg.design,resized.cfg.design);
+  assert.deepEqual(settings.boards.find(b=>b.id===settings.printId).cfg,settings.cfg);
+  await page.locator('[data-tab=edit]').tap(); assert.equal(await page.inputValue('#prop-value'),'尚未发布');
+  await saveBoard(page); assert.equal((await db()).cfg.design.items.at(-1).value,'尚未发布');
   assert.equal(await page.evaluate(()=>calls.some(x=>['pickCalibration','calibrationPrint','print'].includes(x.action))),false);
   assert.deepEqual(errors,[]);
   console.log(`Gap UI: JPEG -> ${gap100}/100 mm; review, exact persistence, rollback, invalid input, cancellation, lifecycle, device/paper, A/B isolation: OK`);

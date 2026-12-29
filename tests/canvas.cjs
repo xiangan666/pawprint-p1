@@ -3,6 +3,7 @@ const {chromium}=require('playwright');
 const assert=require('node:assert/strict');
 const path=require('node:path');
 const {pathToFileURL}=require('node:url');
+const {start,saveBoard}=require('./legacy-helpers.cjs');
 const url=pathToFileURL(path.resolve(__dirname,'../app/src/main/assets/index.html')).href;
 const errors=[];
 
@@ -29,7 +30,7 @@ async function open(browser,legacy,android=true) {
   p.on('console',e=>{if(e.type()==='error') errors.push(e.text());});
   p.on('request',r=>{if(/^https?:/.test(r.url())) errors.push('Unexpected network request');});
   if(android) await p.addInitScript(bridge,legacy);
-  await p.goto(url);assert.deepEqual(errors,[]);
+  await p.goto(url);assert.deepEqual(errors,[]);await start(p);
   const click=sel=>p.locator(sel).first().click();
   const pane=id=>click(`[data-pane=${id}]`),tab=id=>click(`[data-tab=${id}]`),tool=id=>click(`[data-tool=${id}]`);
   const fill=async(sel,text)=>{await p.fill(sel,text);await p.locator(sel).blur();};
@@ -63,12 +64,12 @@ async function updates(browser) {
   assert.equal(await p.textContent('#releaseNotes'),offer.body);assert.equal(await p.locator('#updatePanel img,#releaseName b').count(),0);
   assert.match(await p.innerText('#releaseMeta'),/2026.*1\.00 MiB/);
   await click('#updateLater');await click('#viewUpdate');await click('#updateNow');
-  const start=await last('downloadUpdate');assert.deepEqual(start,{action:'downloadUpdate',request:second.request+1,check:second.request});
+  const download=await last('downloadUpdate');assert.deepEqual(download,{action:'downloadUpdate',request:second.request+1,check:second.request});
   const progress=(request,phase,message,percent=0)=>event({type:'updateProgress',request,phase,message,percent});
-  await progress(start.request,'downloading','正在下载',58);assert.match(await p.innerText('#releaseStatus'),/58%/);
-  await click('#close');assert.deepEqual(await last('cancelUpdate'),{action:'cancelUpdate',request:start.request});
+  await progress(download.request,'downloading','正在下载',58);assert.match(await p.innerText('#releaseStatus'),/58%/);
+  await click('#close');assert.deepEqual(await last('cancelUpdate'),{action:'cancelUpdate',request:download.request});
   await click('#viewUpdate');await click('#updateNow');const retry=await last('downloadUpdate');
-  await progress(start.request,'ready','过期');assert.ok(await p.isDisabled('#updateNow'));
+  await progress(download.request,'ready','过期');assert.ok(await p.isDisabled('#updateNow'));
   await progress(retry.request,'error','SHA-256 不匹配');assert.match(await p.innerText('#releaseStatus'),/不匹配/);
   await click('#updateNow');const {request}=await last('downloadUpdate');
   for(const phase of ['verifying','permission']) {await progress(request,phase,'处理中',100);assert.ok(await p.isDisabled('#updateNow'));}
@@ -78,16 +79,18 @@ async function updates(browser) {
   await click('#checkUpdates');await event({...offer,request:(await last('checkUpdates')).request,available:false});
   assert.ok(await p.isDisabled('#updateNow'));await click('#updateBrowser');assert.deepEqual(await last('openVersions'),{action:'openVersions'});
   await click('#dismissUpdate');await click('#repo');assert.deepEqual(await last('openRepo'),{action:'openRepo'});
-  await click('#autoUpdates');await p.reload();assert.equal(await checks(),0);
+  await click('#autoUpdates');await p.reload();await start(p);assert.equal(await checks(),0);
   await tab('settings');assert.ok(!await p.isChecked('#autoUpdates'));
   await click('#checkUpdates');assert.equal(await checks(),1);
   await click('#autoUpdates');
-  for(let i=0;i<2;i++) {await p.reload();assert.equal(await checks(),1);}
+  for(let i=0;i<2;i++) {await p.reload();await start(p);assert.equal(await checks(),1);}
   await p.close();console.log('Updates: per launch, switch, single-flight, stale result, offline and explicit links: OK');
 }
 
 async function editor(browser) {
   const {p,click,tab,pane,tool,fill,event,last,doc,snap,names,layer,submit}=await open(browser);
+  const commit=async()=>{await saveBoard(p);return doc();};
+  await tab('edit');
   const draw=async(kind,text)=>{await pane('add');await tool(kind);await fill('#prop-value',text);};
   const locate=async(x,y,w,h)=>{
     await pane('move');
@@ -95,14 +98,15 @@ async function editor(browser) {
   };
   await draw('text','0099');await tool('share');await fill('#prop-field','座位');
   await fill('#prop-prefix','第');await fill('#prop-suffix','号');await locate(3,3,15,5);
-  await draw('qr','任意二维码');assert.equal((await doc()).items[1].value,'任意二维码');
+  await draw('qr','任意二维码');assert.deepEqual((await doc()).items,[]);
+  assert.equal((await commit()).items[1].value,'任意二维码');
   await p.selectOption('#prop-bind','座位');await locate(23,2,14,14);
-  await draw('bar','ABC');assert.equal((await doc()).items[2].value,'ABC');
+  await draw('bar','ABC');assert.equal((await commit()).items[2].value,'ABC');
   await p.selectOption('#prop-bind','座位');await tool('advance');await fill('#prop-field','票号');
-  assert.deepEqual((await doc()).items.map(e=>[e.bind,e.value]),Array(3).fill(['票号','0100']));
+  assert.deepEqual((await commit()).items.map(e=>[e.bind,e.value]),Array(3).fill(['票号','0100']));
   assert.deepEqual(await p.evaluate(()=>state().cfg.design.items.map(PawDesign.resolve)),['第0100号','0100','0100']);
   await tool('unlink');await fill('#prop-value','5120');await locate(4,20,40,7);
-  assert.deepEqual((await doc()).items.map(e=>[e.bind,e.value]),[['票号','0100'],['票号','0100'],['','5120']]);
+  assert.deepEqual((await commit()).items.map(e=>[e.bind,e.value]),[['票号','0100'],['票号','0100'],['','5120']]);
   await tab('print');await click('#more');await event({type:'state',status:'ready',session:1,name:'P1-DEMO'});
   assert.equal(await last('print'),undefined);assert.ok(await p.isHidden('#warning'),await p.textContent('#warning'));
   await click('#print');const job=await last('print');assert.equal(job.copies,2);
@@ -119,41 +123,44 @@ async function editor(browser) {
   };
   await p.mouse.click(...await at(10,5));await click('#multiSelect');await p.mouse.click(...await at(28,9));
   const before=await snap();await tool('group');assert.equal(await snap(),before);
-  const grouped=await doc();assert.deepEqual(grouped.items.map(e=>e.group),[1,1,undefined]);
+  const grouped=await commit();assert.deepEqual(grouped.items.map(e=>e.group),[1,1,undefined]);
   await drag(await at(28,9),await at(30,10),true);assert.deepEqual(await doc(),grouped);
+  assert.equal(await snap(),before);assert.equal(await p.locator('#save.dirty').count(),0);
   await drag(await at(28,9),await at(30,10));
-  const moved=await doc();
+  const moved=await commit();
   for(let i=0;i<2;i++) {
     assert.equal(moved.items[i].x-grouped.items[i].x,16);assert.equal(moved.items[i].y-grouped.items[i].y,8);
   }
   assert.deepEqual(moved.items[2],grouped.items[2]);
-  await drag(await at(12,6),await at(10,5));assert.deepEqual(await doc(),grouped);
+  await drag(await at(12,6),await at(10,5));assert.deepEqual(await commit(),grouped);
   const grip=await p.locator('#resizeGrip').boundingBox();
   await drag([grip.x+17,grip.y+17],await at(28.5,12.5));
-  const smaller=await doc();
+  const smaller=await commit();
   for(let i=0;i<2;i++) for(const key of ['w','h']) assert.ok(Math.abs(smaller.items[i][key]-grouped.items[i][key]*.75)<=2);
   assert.equal(smaller.items[1].w,smaller.items[1].h);
-  await click('#undo');assert.deepEqual(await doc(),grouped);await click('#redo');assert.deepEqual(await doc(),smaller);
+  await click('#undo');assert.deepEqual(await commit(),grouped);await click('#redo');assert.deepEqual(await commit(),smaller);
   const pixels=await snap();await tool('ungroup');assert.equal(await snap(),pixels);
-  assert.ok(!(await doc()).items.some(e=>e.group));await click('#undo');
-  await tool('lock');assert.deepEqual((await doc()).items.map(e=>!!e.locked),[true,true,false]);await tool('unlock');
-  await pane('layers');await layer(1,'hidden');assert.deepEqual((await doc()).items.map(e=>!!e.hidden),[true,true,false]);
+  assert.ok(!(await commit()).items.some(e=>e.group));await click('#undo');
+  await tool('lock');assert.deepEqual((await commit()).items.map(e=>!!e.locked),[true,true,false]);await tool('unlock');
+  await pane('layers');await layer(1,'hidden');assert.deepEqual((await commit()).items.map(e=>!!e.hidden),[true,true,false]);
   await layer(0,'hidden');await pane('props');await tool('copy');
-  assert.deepEqual((await doc()).items.map(e=>e.group),[1,1,undefined,2,2]);
-  await tool('delete');assert.deepEqual(await doc(),smaller);
+  assert.deepEqual((await commit()).items.map(e=>e.group),[1,1,undefined,2,2]);
+  await tool('delete');assert.deepEqual(await commit(),smaller);
   await pane('layers');await layer(1,'select');await layer(2,'multi');await tool('group');
-  assert.equal(new Set((await doc()).items.map(e=>e.group)).size,1);await click('#undo');
+  assert.equal(new Set((await commit()).items.map(e=>e.group)).size,1);await click('#undo');
   await pane('layers');await layer(1,'select');await pane('props');await tool('member');
   await fill('#prop-value','0101');await click('#enlarge');
   for(const t of ['styles','print','shelf','settings']) await tab(t);
-  assert.ok(await p.evaluate(()=>pawBack()));assert.ok(await p.isVisible('#designer'));
+  assert.ok(await p.evaluate(()=>pawBack()));assert.ok(await p.isVisible('#printPage'));
+  assert.ok(await p.isVisible('#draftNotice'));await click('#draftNotice');assert.ok(await p.isVisible('#designer'));
   assert.equal(await p.innerText('#fitView'),'150%');assert.equal(await p.inputValue('#prop-value'),'0101');
-  assert.equal(await p.locator('.other-box').count(),2);await click('#undo');assert.deepEqual(await doc(),smaller);
+  assert.equal(await p.locator('.other-box').count(),2);await click('#undo');assert.deepEqual(await commit(),smaller);
   await click('#redo');await click('#fitView');await pane('add');await tool('pen');
   await drag(await at(2,17),await at(13,16));await tool('endPen');
-  assert.ok((await doc()).items[3].points.length>4);
+  assert.ok((await commit()).items[3].points.length>4);
   await tool('image');const stale=await last('pickArtwork');await tab('styles');await tab('edit');
   await event({type:'artwork',request:stale.request,jpeg:'stale'});assert.equal((await doc()).items.length,4);
+  assert.equal(await p.locator('#save.dirty').count(),0);
   await tool('image');
   await p.evaluate(()=>{
     const c=document.createElement('canvas');c.width=500;c.height=300;
@@ -162,11 +169,12 @@ async function editor(browser) {
   });
   await tool('dither');await locate(40,4,6,5);await pane('props');await tool('copy');
   await pane('layers');await layer(5,'hidden');
-  const design=await doc(),bitmap=await snap();assert.equal(design.items[4].pic.w,240);
+  const design=await commit(),bitmap=await snap();assert.equal(design.items[4].pic.w,240);
   assert.ok(design.items[5].hidden);assert.ok(design.items[4].dither);
   assert.equal(await p.evaluate(()=>calls.filter(c=>c.action==='checkUpdates').length),1);
-  await click('#save');await click('#saveTemplate');await submit('入场票');await click('#save');await submit('第一排');
-  await p.reload();assert.deepEqual(await doc(),design);assert.equal(await snap(),bitmap);
+  await click('#save');await click('#saveToTemplates');await submit('入场票');
+  await click('#save');await click('#saveToShelf');await submit('第一排');
+  await p.reload();await start(p);await tab('edit');assert.deepEqual(await doc(),design);assert.equal(await snap(),bitmap);
   await tab('styles');await click('#myDesigns');await click('[data-library=copy]');await submit('票根');
   await click('[data-library=rename]');await submit('检票');assert.deepEqual(await names(),['检票','入场票']);
   await click('[data-library=remove]');await click('#cancel');assert.equal((await names()).length,2);
@@ -180,12 +188,15 @@ async function editor(browser) {
   assert.ok(await p.isVisible('#importPreview'));assert.equal(await p.inputValue('#designName'),'入场票 2');
   await submit('入场票');assert.ok(await p.isVisible('#designForm'));await submit('入场票 2');
   assert.deepEqual(await names(),['入场票 2','入场票']);
-  await tab('edit');await click('#newLabel');assert.equal((await doc()).items.length,0);
-  await tab('styles');await click('.design-pick');assert.deepEqual(await doc(),design);assert.equal(await snap(),bitmap);
+  await tab('edit');await click('#newLabel');assert.deepEqual(await doc(),design);
+  assert.equal((await commit()).items.length,0);
+  assert.deepEqual(await p.evaluate(()=>state().boards.map(b=>b.cfg.design.items.length)),[design.items.length,0]);
+  await tab('styles');await click('.design-pick');assert.deepEqual(await commit(),design);assert.equal(await snap(),bitmap);
   await pane('layers');await layer(0,'select');await pane('props');await tool('advance');
-  await click('#save');await click('#saveTemplate');assert.equal(await p.innerText('#designSubmit'),'更新原模板');await click('#designSubmit');
-  assert.equal((await doc()).items[1].value,'0102');assert.deepEqual(await names(),['入场票 2','入场票']);
-  await tab('shelf');await click('.load');await click('#yes');assert.deepEqual(await doc(),design);
+  await click('#save');await click('#saveToTemplates');assert.equal(await p.innerText('#designSubmit'),'更新原模板');await click('#designSubmit');
+  assert.deepEqual(await doc(),design,'archiving must not publish the draft');
+  assert.equal((await commit()).items[1].value,'0102');assert.deepEqual(await names(),['入场票 2','入场票']);
+  await tab('shelf');await click('.load');await click('#yes');assert.deepEqual(await commit(),design);
   await p.close();console.log('Canvas: fields, mixed codes, print, pointer gestures, group history, artwork, templates and saved labels: OK');
   return single.content;
 }
@@ -201,7 +212,8 @@ async function library(browser,content) {
   assert.deepEqual(draft.items.filter(e=>e.bind==='编号').map(e=>e.value),['OLD-08','OLD-08']);
   await tab('shelf');assert.match(await p.innerText('#recordCount'),/117/);
   await click('#recordPages button:last-child');await fill('#query','旧-116');assert.equal(await p.locator('.record').count(),1);
-  await click('.load');await click('#yes');assert.ok((await doc()).items.some(e=>e.value==='旧-116'));
+  await click('.load');await click('#yes');assert.deepEqual(await doc(),draft);
+  await saveBoard(p);assert.ok((await doc()).items.some(e=>e.value==='旧-116'));
   await tab('styles');
   const begin=async()=>{await click('#importTemplate');return (await last('importTemplate')).request;};
   const reply=(request,content,name='文件.paw.json',more=false)=>event({type:'templateFile',request,name,content,more});
@@ -222,7 +234,7 @@ async function library(browser,content) {
   }
   await p.evaluate(()=>window.fail='');await click('#importSubmit');assert.equal((await names()).length,57);
   assert.ok(await p.evaluate(()=>Object.values(localStorage).join('').length>2*1024*1024));
-  await p.reload();
+  await p.reload();await start(p);
   assert.deepEqual(await p.evaluate(()=>gets.filter(k=>/^[td]/.test(k))),[]);
   assert.deepEqual(await p.evaluate(()=>puts),['root']);
   await tab('styles');await click('#myDesigns');assert.equal(await p.locator('.design-card').count(),8);
@@ -252,7 +264,8 @@ async function library(browser,content) {
     const root=JSON.parse(localStorage.root);root.autoUpdates=false;localStorage.root=JSON.stringify(root);
     localStorage.setItem(root.indices[0],'{');return localStorage.root;
   });
-  await p.reload();assert.ok(await p.isVisible('#storeWarning'));
+  await p.reload();await start(p);await tab('edit');assert.ok(await p.isVisible('#storeWarning'));
+  assert.match(await p.innerText('#storeWarning'),/读取失败.*暂停写入/);
   assert.equal(await p.evaluate(()=>localStorage.root),original);assert.equal(await last('checkUpdates'),undefined);
   await p.close();console.log('Shelf: 117 migrated records + 59 templates, >2 MiB, lazy pages, filtered multi-select, failure rollback and damaged index: OK');
 }
@@ -297,7 +310,7 @@ async function portable(browser,content) {
   ]);
   await p.waitForSelector('#batchForm');assert.match(await p.innerText('#batchHelp'),/2 个模板.*1 个重名副本/);
   await click('#importSubmit');assert.ok(await p.isVisible('#personalLibrary'));
-  await p.reload();await tab('styles');await click('#myDesigns');assert.equal(await p.locator('.design-card').count(),2);
+  await p.reload();await start(p);await tab('styles');await click('#myDesigns');assert.equal(await p.locator('.design-card').count(),2);
   await p.close();console.log(`Template schema, expanded limits, ${renders} sample renders and browser multi-file fallback: OK`);
 }
 

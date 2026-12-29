@@ -9,15 +9,37 @@
       if(!Array.isArray(d?.items)) return;
       for(const e of d.items) if(e?.kind==='image'&&Number.isInteger(e.pic)) e.pic=db.artwork?.[e.pic];
     }
-    expand(db.design);expand(db.cfg?.design);
-    if(Array.isArray(db.designs)) for(const entry of db.designs) expand(entry?.design);
+    function expandTemplate(item) {
+      expand(item?.design);
+      if(item?.pages===undefined) return;
+      if(!Array.isArray(item.pages)||item.pages.length>12) throw Error();
+      for(const p of item.pages) expand(p?.cfg?.design);
+      if(!P.validPages(item.pages)) throw Error();
+    }
+    expandTemplate(db);expand(db.cfg?.design);
+    if(db.boards!==undefined) {
+      const ids=new Set();
+      if(!Array.isArray(db.boards)||!db.boards.length||db.boards.length>12) throw Error();
+      for(const row of db.boards) {
+        const c=row?.cfg;
+        if(!/^b[0-9a-z]{1,24}$/.test(row?.id)||ids.has(row.id)||typeof row.name!=='string'||!row.name.trim()||row.name.length>30) throw Error();
+        ids.add(row.id);expand(c?.design);
+        if(!D.restore(c?.design)||c.w!==c.design.w||c.h!==c.design.h) throw Error();
+      }
+      if(!ids.has(db.printId)) throw Error();
+    }
+    if(Array.isArray(db.designs)) for(const entry of db.designs) expandTemplate(entry);
     if(Array.isArray(db.saved)) for(const entry of db.saved) expand(entry?.cfg?.design);
     delete db.artwork;
     return db;
   }
   function keywords(item) {
-    const doc=item.design||item.cfg.design;
-    return [item.name,...doc.items.flatMap(e=>[D.resolve(e),e.bind,D.describe(e)])].join(' ').toLowerCase();
+    const terms=[item.name];
+    for(const {name,cfg} of item.pages||[{cfg:item.cfg||item}]) {
+      if(name) terms.push(name);
+      for(const e of cfg.design.items) terms.push(D.resolve(e),e.bind,D.describe(e));
+    }
+    return terms.join(' ').toLowerCase();
   }
   window.PawShelf=native=>{
     const files=typeof native?.shelfGet==='function';
@@ -53,8 +75,9 @@
     function load(ref) {
       if(!ref.key) return ref;
       const item=unpack(native.shelfGet(ref.key));
-      const doc=ref.key.startsWith('t')?item.design:item.cfg?.design;
+      const doc=ref.key.startsWith('t')?P.cover(item).design:item.cfg?.design;
       check(item.id===ref.id&&item.name===ref.name&&D.restore(doc));
+      if(ref.pageCount) check(item.pages?.length===ref.pageCount);
       return item;
     }
     function save({designs,saved,...state}) {
@@ -77,8 +100,9 @@
         for(const item of old||[]) if(!retain.has(item)) obsolete.push(item.key);
         return list.map(item=>{
           if(item.key) return item;
-          const d=item.design||item.cfg.design;
-          return {key:write(prefix,P.pack(item)),id:item.id,name:item.name,w:d.w,h:d.h,count:d.items.length,search:keywords(item)};
+          const d=(item.cfg||P.cover(item)).design;
+          const count=item.pages?item.pages.reduce((n,p)=>n+p.cfg.design.items.length,0):d.items.length;
+          return {key:write(prefix,P.pack(item)),id:item.id,name:item.name,w:d.w,h:d.h,count,pageCount:item.pages?.length,search:keywords(item)};
         });
       }
       let next=indices;

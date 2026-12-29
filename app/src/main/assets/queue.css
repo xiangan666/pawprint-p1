@@ -1,0 +1,16 @@
+.print-range { font-size:13px; line-height:1.6; overflow-wrap:anywhere; color:var(--muted); }
+#rangeMode { max-width:66%; min-height:39px; }
+#pageNumbers { margin:8px 0 4px; }
+#rangeSummary { padding:6px 0 1px; }
+#queueInfo { display:flex; align-items:center; justify-content:space-between; gap:8px; padding-top:8px; }
+#queueStatus { min-width:0; color:#6e5146; }
+#stopQueue,#batteryRefresh { min-height:40px; flex:none; padding:0 6px; font-size:14px; color:#a22b46; }
+#batteryRefresh svg { width:17px; height:17px; }
+#batteryLevel { margin-left:auto; font-variant-numeric:tabular-nums; font-weight:650; color:#397462; }
+#batteryRow { gap:6px; flex-wrap:wrap; }
+#batteryNote { margin:8px 0; }
+#queueStatus.problem,#rangeSummary.problem,#batteryLevel.problem { color:#ad304c; }
+#question { white-space:pre-line; }
+@media (orientation:landscape) and (max-height:520px) {
+  #printPage .print-range { width:51%; margin-left:auto; }
+}

@@ -1,5 +1,4 @@
-/* Portable templates never contain a saved label, printer options, paths or
- * the global shelf. Stage every file in memory until the user confirms. */
+/* Stage each template (including all its pages) until the user confirms. */
 (() => {
   'use strict';
   const $=id=>document.getElementById(id),P=PawPortable;
@@ -31,7 +30,7 @@
     function exportFile(name,build) {
       if(task) return toast('请先结束上一次文件操作');
       if(!name) return toast('请填写模板名称');
-      confirmAction('导出可编辑模板',`将「${name}」保存为 .paw.json 文件，包含文字、码内容、图片缩略图和隐藏图层。分享前请核对。`,'选择位置',()=>{
+      confirmAction('导出可编辑模板',`将「${name}」保存为 .paw.json 文件，包含各页名称、文字、码内容、图片缩略图、隐藏图层及模板内的打印参数。分享前请核对。`,'选择位置',()=>{
         try {
           const content=build();
           if(native) {
@@ -46,9 +45,12 @@
         } catch(error) {task=null;toast(error.message||'导出失败，请检查模板');}
       });
     }
-    function preview(id,design) {
-      const info=PawLabel.render($(id),{},{template:'custom',design,w:design.w,h:design.h,light:false});
-      return `${design.w} × ${design.h} mm · ${design.items.length} 个元素`+(info.error||info.warning?' · '+(info.error||info.warning):'');
+    function preview(id,item) {
+      const cfg=P.cover(item),{design}=cfg;
+      const info=PawLabel.render($(id),{},{template:'custom',design,w:design.w,h:design.h,light:!!cfg.light});
+      const details=item.pages?`${item.pages.length} 张画布（含打印参数）：`+item.pages.map(({name,cfg})=>`${name} ${cfg.w} × ${cfg.h} mm`).join('、'):
+        `${design.w} × ${design.h} mm · ${design.items.length} 个元素`;
+      return details+(info.error||info.warning?' · '+(info.error||info.warning):'');
     }
     function clearReview() {
       $('importAll').onclick=$('importSubmit').onclick=null;
@@ -63,12 +65,12 @@
         if(item.copy) copies++;
       }
       if(files===1&&entries.length===1&&!errors.length) {
-        const {name,design,copy}=entries[0];
+        const {name,copy}=entries[0];
         promptDesign({name,heading:'预览导入的模板',preview:true,submit:'导入模板',
-          help:preview('importPreview',design)+'。'+(copy?`「${copy}」已重名，将另存一份。`:'')+'只加入我的模板，不替换画布。',
+          help:preview('importPreview',entries[0])+'。'+(copy?`「${copy}」已重名，将另存一份。`:'')+'只加入我的模板，不替换画布。',
           accept:chosen=>{
             if(library().some(t=>t.name===chosen)) return toast('已有同名模板，请更换名称');
-            commit([{name:chosen,design}]);
+            commit([{...entries[0],name:chosen}]);
           }});
         return;
       }
@@ -90,12 +92,12 @@
         const rows=pager('importPages',entries,index,i=>{show(i);$('batchPreview').scrollIntoView({block:'center'});});
         const list=$('importList');list.replaceChildren();
         for(const item of rows) {
-          const row=make('div','import-row'),b=make('button','',item.name+(item.copy?' · 重名副本':''));
+          const row=make('div','import-row'),b=make('button','',item.name+(item.pages?` · ${item.pages.length} 张`:'')+(item.copy?' · 重名副本':''));
           const box=make('input','');box.type='checkbox';box.checked=selected.has(item);box.setAttribute('aria-label','导入 '+item.name);
           box.onchange=()=>{if(box.checked) selected.add(item);else selected.delete(item);count();};
           b.onclick=()=>{
             for(const btn of list.querySelectorAll('button')) btn.setAttribute('aria-pressed',String(b===btn));
-            $('batchInfo').textContent=(item.copy?item.copy+' → ':'')+item.name+' · '+preview('batchPreview',item.design);
+            $('batchInfo').textContent=(item.copy?item.copy+' → ':'')+item.name+' · '+preview('batchPreview',item);
           };
           row.append(box,b);list.append(row);
         }
@@ -150,7 +152,7 @@
       $('templateFile').value='';
     };
     return {reply,clearReview,leave:()=>{if(task&&!task.writing) task.abandoned=true;},
-      single:(name,design)=>exportFile(name,()=>P.encode(name,design)),
+      single:item=>exportFile(item.name,()=>P.encodeTemplate(item)),
       batch:refs=>exportFile(`爪印模板包-${refs.length}份`,()=>P.encodeMany(refs,load))};
   }
   window.PawExchange={exchange,names,pager,clip};

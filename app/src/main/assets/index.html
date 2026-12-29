@@ -9,10 +9,13 @@
   <link rel="stylesheet" href="studio.css">
   <link rel="stylesheet" href="designer.css">
   <link rel="stylesheet" href="gallery.css">
+  <link rel="stylesheet" href="workspace.css">
+  <link rel="stylesheet" href="queue.css">
   <script defer src="lib/qrcode.js"></script>
   <script defer src="lib/JsBarcode.code128.min.js"></script>
   <script defer src="calibration.js"></script>
   <script defer src="label.js"></script>
+  <script defer src="queue.js"></script>
   <script defer src="pals.js"></script>
   <script defer src="curios.js"></script>
   <script defer src="art.js"></script>
@@ -29,6 +32,11 @@
   <script defer src="designer.js"></script>
   <script defer src="gap.js"></script>
   <script defer src="gap-panel.js"></script>
+  <script defer src="boards.js"></script>
+  <script defer src="ai-ops.js"></script>
+  <script defer src="studio-ai.js"></script>
+  <script defer src="chat.js"></script>
+  <script defer src="ai-panel.js"></script>
   <script defer src="studio.js"></script>
 </head>
 <body>
@@ -53,12 +61,39 @@
     <symbol id="reset" viewBox="0 0 24 24"><path d="M4 4v6h6M4 10a8.5 8.5 0 1 1 1 7"/></symbol>
     <symbol id="next" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></symbol>
     <symbol id="star" viewBox="0 0 40 40"><path d="M20 2Q22 17 37 20Q22 22 20 38Q17 22 3 20Q17 17 20 2Z" fill="#ffdc76" stroke="#bd7e4d" stroke-width="2.5"/></symbol>
+    <symbol id="ginger" viewBox="0 0 48 42">
+      <g stroke="#623e32" stroke-width="2.1">
+        <path fill="#fff1d7" d="M6 17Q4 11 7 5Q8 1 17 8Q24 6 31 8Q40 1 41 5Q44 11 42 17C50 37 35 38 24 38C13 38-2 37 6 17Z"/>
+        <g fill="#ffa967" stroke="none"><path d="M7 16Q6 11 8 5L18 9Q14 16 7 16M41 16Q42 11 40 5L30 9Q34 16 41 16M20 9Q22 18 24 8M25 8Q27 17 29 9"/><path d="M9 12V7L14 10M34 10L39 7V12" fill="#f48080"/>
+          <ellipse cx="11" cy="25" rx="3.8" ry="2.4" fill="#ffafae"/><ellipse cx="37" cy="25" rx="3.8" ry="2.4" fill="#ffafae"/>
+        </g>
+        <path d="M15 20v2M33 20v2" stroke-width="3.5"/><path d="M20 25q2 3 4 0q2 3 4 0M2 21l5 1m-5 6 5-1m39-6-5 1m5 6-5-1" stroke-width="1.6"/>
+        <path fill="#ff93a2" stroke-width="1.4" d="M36 7c-1-5 5-6 5-1 5-2 6 4 2 5 2 4-4 6-6 2-4 2-7-4-1-6Z"/><circle cx="39" cy="10" r="2" stroke="none" fill="#ffec8a"/>
+      </g>
+    </symbol>
+    <symbol id="ic-history" viewBox="0 0 24 24"><path d="M3 8h18M3 16h11" stroke-width="2.2"/></symbol>
+    <symbol id="ic-compose" viewBox="0 0 24 24"><path d="M12 4H7Q3 4 3 8v9q0 4 4 4h9q4 0 4-4v-5M17.5 3.5q2-2 3.3-.4t-.5 3.2L12 14.6 8 16l1.2-4.2Z"/></symbol>
+    <symbol id="ic-copy-chat" viewBox="0 0 24 24"><rect x="3" y="7" width="14" height="14" rx="3"/><path d="M8 4q0-1 3-1h7q3 0 3 3v7q0 3-1 3"/></symbol>
+    <symbol id="ic-send" viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7" stroke-width="2.4"/></symbol>
+    <symbol id="ic-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/></symbol>
+    <symbol id="ic-suggest" viewBox="0 0 24 24"><path d="M6 18 18 6M6 6h12v12"/></symbol>
+    <symbol id="ic-bloom" viewBox="0 0 24 24"><path d="M8.5 7a3.5 3.5 0 1 1 7 0c6-3 8.5 5 2 6.5 4 5-2 9.5-5.5 4-3.5 5.5-9.5 1-5.5-4C0 12 2.5 4 8.5 7Z"/><circle cx="12" cy="11.5" r="2.3"/></symbol>
+    <symbol id="ic-chat" viewBox="0 0 24 24"><path d="M12 3q10 0 10 8.5T12 20l-4-.6L3 21l1-5q-2-2-2-4.5Q2 3 12 3Z"/><path d="M8 11h.1m3.9 0h.1m3.9 0h.1" stroke-width="2.5"/></symbol>
+    <symbol id="ic-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></symbol>
   </defs>
 </svg>
+<button id="opening" aria-label="跳过开屏，进入打印">
+  <span class="print-intro">
+    <span class="press"><img src="peach.svg" alt=""><span class="feed"><span class="ticket"><svg><use href="#paw"/></svg><span>爪印工坊</span></span></span>
+      <svg class="twinkle"><use href="#star"/></svg><svg class="twinkle second"><use href="#star"/></svg></span>
+    <span class="motto">把灵感，印成一张小标签</span>
+  </span>
+  <span class="credit">作者 · 相安</span><span class="skip">跳过</span>
+</button>
 <header>
   <div class="brand"><span><svg><use href="#paw"/></svg></span><h1>爪印工坊</h1></div>
   <button class="connection" id="device"><svg><use href="#bt"/></svg><span>连接 P1</span></button>
-  <div id="editActions">
+  <div id="editActions" hidden>
     <button class="round" id="newLabel" aria-label="新建空白画布"><svg><use href="#plus"/></svg></button>
     <button id="save" aria-label="保存标签或模板"><svg><use href="#bookmark"/></svg>保存</button>
   </div>
@@ -87,10 +122,12 @@
       <p class="hint">套用后编辑的是副本。保存为新模板或主动更新时，才会写入模板库。</p>
     </div>
   </section>
-  <section class="panel" id="printPage" data-page="print" aria-label="打印标签" hidden>
+  <section class="panel" id="printPage" data-page="print" aria-label="打印标签">
     <div class="panel-head"><h2>打印预览</h2><button id="zoom"><svg><use href="#expand"/></svg>查看大图</button></div>
     <div class="panel-body">
-      <div class="stage" aria-label="热敏标签实时预览">
+      <div id="printChooser"><select id="printBoard" aria-label="选择已保存的画布"></select><button id="printEdit"><svg><use href="#ic-edit"/></svg>编辑</button></div>
+      <button id="draftNotice" hidden>有未保存的修改 · 正在预览已保存版本</button>
+      <div class="stage" aria-label="已保存的热敏标签预览">
         <svg class="spark s1"><use href="#star"/></svg><svg class="spark s2"><use href="#star"/></svg>
         <svg class="foot f1"><use href="#paw"/></svg><svg class="foot f2"><use href="#paw"/></svg>
         <svg class="swirl" viewBox="0 0 45 84"><path d="M46 2C13 5 6 33 19 36C39 40 25 13 11 27Q-1 40 20 56Q33 68 21 79"/><path d="m15 71 5 9 10-3"/></svg>
@@ -101,9 +138,17 @@
       </div>
       <div id="warning" role="status" hidden></div>
       <button class="row" id="printOptions"><strong id="printStock"></strong><span id="printQuality"></span><svg><use href="#next"/></svg></button>
-      <div class="row"><strong>打印份数</strong><div class="copies"><button id="less" aria-label="减少张数"><svg><use href="#minus"/></svg></button><output id="count">1 张</output><button id="more" aria-label="增加张数"><svg><use href="#plus"/></svg></button></div></div>
+      <div class="row"><label for="rangeMode"><strong>打印范围</strong></label><select id="rangeMode" aria-describedby="rangeSummary">
+        <option value="all">全部已保存页</option><option value="current">当前预览页</option><option value="custom">自选页码</option>
+      </select></div>
+      <div class="print-range">
+        <input id="pageNumbers" type="text" autocomplete="off" maxlength="96" placeholder="如 1-3，5，8" aria-label="自选页码" aria-describedby="rangeSummary" hidden>
+        <div id="rangeSummary" role="status"></div>
+      </div>
+      <div class="row"><strong>每页张数</strong><div class="copies"><button id="less" aria-label="减少张数"><svg><use href="#minus"/></svg></button><output id="count">1 张</output><button id="more" aria-label="增加张数"><svg><use href="#plus"/></svg></button></div></div>
+      <div class="print-range" id="queueInfo" hidden><div id="queueStatus" role="status"></div><button id="stopQueue" hidden>停止后续打印</button></div>
       <button id="print" class="primary"><svg><use href="#ic-print"/></svg><span>打印</span></button>
-      <button class="log-link" id="export"><svg><use href="#ic-export"/></svg>保存为 PNG 图片</button>
+      <button class="log-link" id="export"><svg><use href="#ic-export"/></svg>当前页保存为 PNG 图片</button>
     </div>
   </section>
   <section class="panel" id="shelf" data-page="shelf" aria-label="标签夹" hidden>
@@ -139,8 +184,9 @@
       <div class="fields"><label>内容左右位置 · mm<input id="offsetX" type="number" inputmode="decimal" step="any" value="0"></label><label>内容上下位置 · mm<input id="offsetY" type="number" inputmode="decimal" step="any" value="0"></label></div>
       <p class="hint">正数向右、向下，负数向左、向上。位置归零保留校准。缩放 65%–135%。还原全部参数会清除所有纸型的校准。</p>
       <div class="links"><button id="resetSettings"><svg><use href="#reset"/></svg>还原全部参数</button></div>
+      <button class="row" id="aiSettings"><strong>AI 助手</strong><span>中转站、模型与参数</span><svg><use href="#next"/></svg></button>
       <section class="about" aria-label="关于爪印工坊">
-        <div class="row"><strong>关于爪印工坊</strong><span id="version">v1.3.0</span></div>
+        <div class="row"><strong>关于爪印工坊</strong><span id="version">v1.4.0</span></div>
         <p>作者：相安<br>邮箱：3199912548@qq.com</p>
         <button id="repo">https://github.com/xiangan666/pawprint-p1<svg><use href="#next"/></svg></button>
         <label class="row switch"><strong>自动检查更新</strong><span>每次启动时</span><input id="autoUpdates" type="checkbox" checked></label>
@@ -150,8 +196,15 @@
       </section>
     </div>
   </section>
-<section id="designer" data-page="edit" aria-label="自由画布">
+<section id="designer" data-page="edit" aria-label="自由画布" hidden>
   <div class="d-stage">
+    <div class="board-bar">
+      <button id="manageBoards" aria-label="管理画布" title="管理画布"><svg><use href="#layout"/></svg><span id="boardCount"></span></button>
+      <div id="boardTabs" role="group" aria-label="切换画布"></div>
+      <button id="copyBoard">复制</button><button id="pasteBoard" disabled>粘贴</button>
+      <button id="myParts" title="我的元素库" aria-label="我的元素库"><svg><use href="#folder"/></svg>元素库</button>
+      <button id="aiOpen"><svg><use href="#star"/></svg>AI</button>
+    </div>
     <div class="d-info">
       <button class="size" id="size"><span></span><svg><use href="#down"/></svg></button>
       <span id="designMeta"></span>
@@ -182,15 +235,78 @@
 </section>
 </main>
 <footer><nav id="tabs" aria-label="主导航">
-  <button data-tab="edit" aria-current="page"><svg><use href="#ic-edit"/></svg>画布</button>
+  <button data-tab="edit"><svg><use href="#ic-edit"/></svg>画布</button>
   <button id="templatesOpen" data-tab="styles"><svg><use href="#layout"/></svg>模板</button>
-  <button id="printOpen" data-tab="print"><svg><use href="#ic-print"/></svg>打印</button>
+  <button id="printOpen" data-tab="print" aria-current="page"><svg><use href="#ic-print"/></svg>打印</button>
   <button id="library" data-tab="shelf"><svg><use href="#folder"/></svg>标签夹</button>
   <button id="settingsOpen" data-tab="settings"><svg><use href="#tune"/></svg>设置</button>
 </nav></footer>
+<button id="aiFloat" aria-label="打开 AI 对话" title="工坊助手 · 拖动调整位置"><svg><use href="#ginger"/></svg><b>AI</b></button>
 <div id="backdrop" hidden>
   <section class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
-    <div class="sheetHead"><h2 id="sheetTitle"></h2><button id="close" class="round" aria-label="关闭"><svg><use href="#x"/></svg></button></div>
+    <div class="sheetHead">
+      <button class="chat-only" id="aiHistory" aria-label="历史对话" aria-controls="aiDrawer" aria-expanded="false"><svg><use href="#ic-history"/></svg></button>
+      <div class="sheet-name"><h2 id="sheetTitle"></h2>
+        <button class="chat-only" id="aiConfigure" title="选择模型与思考强度" aria-haspopup="dialog"><span id="aiModel">选择模型</span><span id="aiEffort" hidden></span><svg aria-hidden="true"><use href="#down"/></svg></button>
+      </div>
+      <button class="chat-only" id="aiNew" aria-label="新建对话" title="新建对话"><svg><use href="#ic-compose"/></svg></button>
+      <button id="close" class="round" aria-label="关闭"><svg><use href="#x"/></svg></button>
+    </div>
+    <div class="sheetBody" id="boardPanel" hidden>
+      <div class="tools"><button id="appendBoard"><svg><use href="#plus"/></svg>新建画布</button><button id="duplicateBoard">创建副本</button></div>
+      <div id="boardList"></div>
+      <div class="tools"><button id="fileBoard"><svg><use href="#folder"/></svg>另存到标签夹</button><button id="fileTemplate">存为模板</button></div>
+      <button class="log-link" id="revertBoards">放弃全部未保存修改</button>
+    </div>
+    <div class="sheetBody" id="workspaceSave" hidden>
+      <p id="saveQuestion"></p><div id="saveSummary"></div>
+      <div class="pair"><button id="saveCancel">取消</button><button class="primary" id="saveConfirm">确认保存</button></div>
+      <div class="tools"><button id="saveToShelf">另存到标签夹</button><button id="saveToTemplates">存为模板</button></div>
+    </div>
+    <div class="sheetBody" id="elementPanel" hidden>
+      <div class="pair"><button id="savePart"><svg><use href="#bookmark"/></svg>收藏选中元素</button><button id="stockParts">从模板提取</button></div>
+      <p class="hint" id="partSummary"></p><div id="myPartList"></div>
+    </div>
+    <div class="sheetBody" id="aiPanel" hidden>
+      <div id="aiScroll">
+        <div id="aiWelcome" hidden>
+          <div class="chat-art" aria-hidden="true">
+            <svg class="trail" viewBox="0 0 270 110"><path d="M4 76Q43 94 44 71C45 51 15 72 52 86Q73 94 97 77M176 68Q222 76 251 39" stroke-dasharray="3 6"/><use href="#star" x="44" y="20" width="22" height="22"/><use href="#star" x="202" y="70" width="17" height="17"/><path d="M218 19l9-9m-4 17 13-2" stroke="#f88685" stroke-width="3"/></svg>
+            <img src="peach.svg" alt=""><span><svg><use href="#paw"/></svg><i></i></span>
+          </div>
+          <h3>今天想印点什么？</h3><p>画个小图案，或是一起排版一整套标签。</p>
+          <div id="aiIdeas"></div>
+          <p class="chat-disclosure">发送时附带近期对话、工坊状态和所选画布。<br>点「＋」调整附带内容和应用方式。</p>
+        </div>
+        <div id="aiMessages" role="log" aria-label="对话内容"></div>
+        <div id="aiDiff"></div><p id="aiFeedback" role="status"></p>
+      </div>
+      <div class="jump-chat"><button id="aiLatest" hidden aria-label="回到最新消息"><svg><use href="#ic-send"/></svg></button></div>
+      <div id="aiTools" hidden><button id="aiUndo" hidden><svg><use href="#reset"/></svg>撤销 AI 修改</button><small>保存后才可打印</small><button id="aiToEdit">查看画布<svg><use href="#next"/></svg></button></div>
+      <div id="aiRequest">
+        <textarea id="aiPrompt" rows="1" maxlength="4096" aria-label="给 AI 的要求" placeholder="告诉我你的想法…"></textarea>
+        <details id="aiOptions"><summary><svg><use href="#plus"/></svg><span id="aiScope"></span><span id="aiImageCount"></span><span id="aiMode"></span><svg><use href="#down"/></svg></summary>
+          <div class="ai-tray">
+            <div class="ai-tray-content">
+              <div class="ai-range"><strong>附带画布</strong><button id="aiNone">不附带</button><button id="aiCurrent">当前</button><button id="aiAll">全选</button></div>
+              <div id="aiTiles" role="group" aria-label="选择发送给 AI 的画布"></div>
+              <label class="row switch"><strong>同时发送截图</strong><input type="checkbox" id="aiImages"></label>
+              <label class="row switch"><strong>直接修改编辑稿</strong><input type="checkbox" id="aiDirect" checked></label>
+              <p class="hint" id="aiPrivacy"></p>
+            </div>
+            <button id="aiDone">完成</button>
+          </div>
+        </details>
+        <button id="aiSend" aria-label="发送"><svg><use href="#ic-send"/></svg></button>
+      </div>
+      <div class="pair" id="aiDecision" hidden><button id="aiReject">取消修改</button><button id="aiAccept" class="primary">应用到编辑稿</button></div>
+      <div id="aiDrawer" hidden><div class="chat-aside" role="dialog" aria-modal="true" aria-label="历史对话">
+        <div class="chat-row"><svg><use href="#ginger"/></svg><strong>历史对话</strong><button id="aiHide" aria-label="收起历史"><svg><use href="#x"/></svg></button></div>
+        <button id="aiCreate"><svg><use href="#plus"/></svg>新建对话</button>
+        <label class="thread-search"><svg><use href="#ic-search"/></svg><input id="aiSearch" type="search" maxlength="64" aria-label="搜索本机对话" placeholder="搜索本机对话"></label>
+        <div id="aiThreads"></div><small id="threadCount"></small>
+      </div></div>
+    </div>
     <div class="sheetBody" id="updatePanel" hidden>
       <div class="release-heading"><svg><use href="#paw"/></svg><div><strong id="releaseVersion"></strong><p id="releaseMeta"></p></div></div>
       <h3 id="releaseName"></h3>
@@ -220,6 +336,10 @@
     </div>
     <div class="sheetBody" id="devices" hidden>
       <p id="deviceHint" class="hint"></p>
+      <div class="row" id="batteryRow" hidden>
+        <strong>打印机电量</strong><output id="batteryLevel" role="status">未读取</output><button id="batteryRefresh" aria-label="刷新打印机电量"><svg><use href="#reset"/></svg>刷新</button>
+      </div>
+      <p id="batteryNote" class="hint" hidden>未读到标准蓝牙电量，连接方式或固件可能不支持。</p>
       <div id="printers"></div>
       <button id="scan" class="primary">搜索附近的 P1</button>
       <button class="log-link" id="deviceLog">查看打印日志</button>

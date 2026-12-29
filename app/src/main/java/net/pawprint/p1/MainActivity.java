@@ -21,6 +21,8 @@ import android.os.Bundle;
 import android.provider.OpenableColumns;
 import android.provider.Settings;
 import android.util.Base64;
+import android.util.JsonReader;
+import android.util.JsonToken;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
@@ -39,6 +41,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.StringReader;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.text.SimpleDateFormat;
@@ -50,7 +53,7 @@ import java.util.concurrent.Executors;
 public final class MainActivity extends Activity {
     private static final int ACCESS = 301, EXPORT = 302, EXPORT_LOG = 303, FIRST_PICKER = 304;
     private static final long MAX_JS_INTEGER = (1L << 53) - 1;
-    private static final String PROFILE = "爪印工坊 v1.3.0 · LPAPI 2.2.20261021 · Android API " + Build.VERSION.SDK_INT;
+    private static final String PROFILE = "爪印工坊 v1.4.0 · LPAPI 2.2.20261021 · Android API " + Build.VERSION.SDK_INT;
     private int nextPickerCode = FIRST_PICKER;
     private PhotoRequest pendingPhoto;
     private volatile TemplateRequest pendingTemplate;
@@ -59,6 +62,7 @@ public final class MainActivity extends Activity {
     private final ExecutorService fileWriter = Executors.newSingleThreadExecutor();
     private final ExecutorService templateIO = Executors.newSingleThreadExecutor();
     private final AppUpdates updates = new AppUpdates(this, this::send);
+    private final AiBridge ai = new AiBridge(this, this::send);
     private ShelfFiles shelf;
     private WebView page;
     private P1Printer printer;
@@ -77,7 +81,7 @@ public final class MainActivity extends Activity {
         history = new MaintenanceLog(new File(getNoBackupFilesDir(), "maintenance"));
         recording = storage.getBoolean("recording", true);
         log("[启动] " + PROFILE);
-        printer = new P1Printer(this::send, this::log);
+        printer = new P1Printer(this, this::send, this::log);
         FrameLayout frame = new FrameLayout(this);
         frame.setBackgroundColor(Color.rgb(255, 250, 244));
         page = new WebView(this);
@@ -123,6 +127,7 @@ public final class MainActivity extends Activity {
             @Override public void onPageStarted(WebView view, String url, Bitmap icon) {
                 pageGeneration++;
                 updates.reset();
+                ai.reset();
                 pendingPhoto = null;
                 pendingTemplate = null;
             }
@@ -152,17 +157,36 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public void post(String json) {
             if (json == null || json.length() > 16 * 1024 * 1024) return;
             int generation = pageGeneration;
-            if (json.length() > 1100000) {
+            boolean large = json.length() > 1100000;
+            boolean maybeAsk = json.contains("\"aiAsk\"");
+            if (large || maybeAsk) {
                 // Parse large envelopes on WebView's bridge thread, never on the UI thread.
-                if (!json.contains("\"exportTemplate\"")) return;
+                boolean maybeExport = large && json.contains("\"exportTemplate\"");
+                if (!maybeAsk && !maybeExport) return;
                 try {
+                    boolean askFits = maybeAsk && AiRelay.fits(json);
+                    if (maybeAsk && !askFits) {
+                        long id = oversizedAskId(json);
+                        if (id != 0) runOnUiThread(() -> {
+                            if (!destroyed && generation == pageGeneration) ai.ask(id, null);
+                        });
+                        if (id != 0 || !maybeExport) return;
+                    }
                     JSONObject msg = new JSONObject(json);
-                    if (!"exportTemplate".equals(msg.opt("action"))) return;
-                    runOnUiThread(() -> {
-                        if (!destroyed && generation == pageGeneration) pickTemplate(msg, true);
-                    });
-                } catch (JSONException ignored) { /* Not a valid export envelope. */ }
-                return;
+                    if (askFits && "aiAsk".equals(msg.opt("action"))) {
+                        long id = requestId(msg);
+                        runOnUiThread(() -> {
+                            if (!destroyed && generation == pageGeneration) ai.ask(id, msg);
+                        });
+                        return;
+                    }
+                    if (maybeExport && "exportTemplate".equals(msg.opt("action"))) {
+                        runOnUiThread(() -> {
+                            if (!destroyed && generation == pageGeneration) pickTemplate(msg, true);
+                        });
+                    }
+                } catch (JSONException | StackOverflowError | OutOfMemoryError ignored) { return; }
+                if (large) return;
             }
             runOnUiThread(() -> { if (!destroyed && generation == pageGeneration) handle(json); });
         }
@@ -229,6 +253,9 @@ public final class MainActivity extends Activity {
                 case "connect": printer.connect(msg.getInt("id"), msg.getInt("search")); break;
                 case "disconnect": printer.disconnect(); break;
                 case "sync": printer.state(); break;
+                case "battery": printer.battery(true); break;
+                case "aiConfig": ai.config(requestId(msg), Boolean.TRUE.equals(msg.opt("edit"))); break;
+                case "aiCancel": ai.cancel(requestId(msg)); break;
                 case "checkUpdates": updates.check(requestId(msg)); break;
                 case "downloadUpdate": updates.download(requestId(msg), msg.optLong("check")); break;
                 case "cancelUpdate": updates.cancel(requestId(msg)); break;
@@ -346,7 +373,9 @@ public final class MainActivity extends Activity {
         }
         if (msg.optBoolean("corrected")) log("[位置校准] 已应用，点阵补偿 X="+
                 msg.optInt("calX")+" Y="+msg.optInt("calY")+"，SDK 偏移为零");
-        printer.print(bitmap, spec);
+        int job = msg.getInt("job");
+        if (job > 0) throw new IllegalArgumentException("label job");
+        printer.print(bitmap, spec, job, msg.getInt("session"), msg.getInt("pageKey"), msg.getInt("epoch"));
     }
 
     // Both pickers share Android's result-code space, not their JS request counters.
@@ -365,6 +394,26 @@ public final class MainActivity extends Activity {
         if (!(raw instanceof Number)) return 0;
         long id = ((Number) raw).longValue();
         return id > 0 && id <= MAX_JS_INTEGER && id == ((Number) raw).doubleValue() ? id : 0;
+    }
+
+    // Read only the routing fields, not a tree containing all of the over-limit image data.
+    private static long oversizedAskId(String json) {
+        try (JsonReader reader = new JsonReader(new StringReader(json))) {
+            reader.beginObject();
+            boolean ask = false;
+            long id = 0;
+            while (reader.hasNext()) {
+                String name = reader.nextName();
+                if ("action".equals(name)) {
+                    if (!"aiAsk".equals(reader.nextString())) return 0;
+                    ask = true;
+                } else if ("request".equals(name) && reader.peek() == JsonToken.NUMBER) {
+                    id = reader.nextLong();
+                } else reader.skipValue();
+                if (ask && id > 0 && id <= MAX_JS_INTEGER) return id;
+            }
+        } catch (IOException | RuntimeException ignored) { }
+        return 0;
     }
 
     private static final class TemplateRequest {
@@ -599,11 +648,15 @@ public final class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         updates.foreground = true;
+        ai.foreground = true;
+        printer.foreground(true);
         if (pageLoaded) handle("{\"action\":\"sync\"}");
     }
 
     @Override protected void onPause() {
         updates.foreground = false;
+        ai.foreground = false;
+        printer.foreground(false);
         super.onPause();
     }
 
@@ -626,6 +679,7 @@ public final class MainActivity extends Activity {
         pendingTemplate = null;
         templateIO.shutdown();
         updates.close();
+        ai.close();
         printer.dispose();
         fileWriter.shutdown();
         page.removeJavascriptInterface("PawAndroid");

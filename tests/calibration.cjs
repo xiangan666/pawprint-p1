@@ -1,4 +1,5 @@
 const assert=require('node:assert/strict');
+const {start,saveBoard}=require('./legacy-helpers.cjs');
 
 // Render the actual print target on an independently sized, round-cornered sticker.
 // Project the camera plane back to the sticker, not through the detector's homography.
@@ -236,16 +237,21 @@ async function checkWorkflow({page,tap,notify,calls,screen,snap}) {
   await page.evaluate(()=>localStorage.removeItem('db'));
   await page.reload();
   await page.evaluate(()=>{
-    const db=JSON.parse(PawAndroid.read());
+    const {cfg}=JSON.parse(PawAndroid.read()),db={cfg}; // Pre-workspace fixture.
     // Keep the size bound sensitive to accidental storage of camera frames.
     const design=PawDesign.blank(48,30);
     design.items.push(PawDesign.element(design,'text',{value:'P1',bind:'',x:144,y:100,w:96,h:40}));
     Object.assign(db.cfg,{design,shiftDots:24,offsetX:1.25,offsetY:0,contentScale:.95,gap100:250});
     db.saved=[{id:'before-cal',name:'校准前',cfg:db.cfg}]; PawAndroid.save(JSON.stringify(db));
   });
-  await page.reload();
+  await page.reload(); await start(page);
   const db=()=>page.evaluate(()=>JSON.parse(PawAndroid.read()));
-  const changeSize=async w=>{await tap('#paperSettings');await page.fill('#w',String(w));await tap('#applySize');};
+  const changeSize=async w=>{
+    const before=await db();
+    await tap('#paperSettings');await page.fill('#w',String(w));await tap('#applySize');
+    assert.deepEqual(await db(),before);
+    await saveBoard(page);await tap('[data-tab=settings]');assert.equal((await db()).cfg.w,w);
+  };
   const photo=async (options={})=>page.evaluate(photograph,{...options,jpeg:true});
   const pick=async (button='#calChoose')=>{await tap(button);return (await calls('pickCalibration')).at(-1).request;};
   const send=async (request,jpeg)=>notify({type:'calibrationPhoto',request,jpeg});
@@ -401,12 +407,13 @@ async function checkWorkflow({page,tap,notify,calls,screen,snap}) {
   await notify({type:'result',ok:true,message:'打印完成'});
   await tap('[data-tab=settings]');
   await page.fill('#offsetX','0.375'); await page.locator('#offsetX').blur();
-  await page.reload(); await tap('[data-tab=settings]');
+  await page.reload(); await start(page); await tap('[data-tab=settings]');
   assert.equal(await page.inputValue('#offsetX'),'0.375');
   await changeSize(40); assert.equal((await db()).cfg.offsetX,0);
   assert.doesNotMatch(await page.innerText('#calSummary'),/已校准/);
   await tap('#calOpen'); await show(await photo({w:40,x:8,y:-4})); await tap('#calApply');
   await tap('#library'); await tap('#records .load'); await tap('#yes');
+  assert.equal((await db()).cfg.w,40); await saveBoard(page);
   const reloaded=await db();
   assert.deepEqual([reloaded.cfg.w,reloaded.cfg.shiftDots,reloaded.cfg.offsetX,reloaded.cfg.offsetY],[48,0,0,0]);
   assert.deepEqual(reloaded.cfg.design,actual.cfg.design);

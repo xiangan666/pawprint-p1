@@ -5,6 +5,7 @@ const jsQR=require('jsqr');
 const assert=require('node:assert/strict');
 const path=require('node:path');
 const {pathToFileURL}=require('node:url');
+const {start,saveBoard}=require('./legacy-helpers.cjs');
 const stock=[[48,30],[30,20],[48,20],[40,30],[40,25],[40,40],[30,25],[30,60],[48,40],[36,30],
   [30,24],[37,30],[34,28],[32,26],[47,39],[48,60],[33,30],[31,26],[45,28],[39,32],
   // Exact QR module counts and shallow labels with rounded text baselines.
@@ -71,6 +72,7 @@ async function checkPaper(p) {
 
 async function checkLibrary(p) {
   const tap=s=>p.locator(s).click(),draft=()=>p.evaluate(()=>JSON.parse(PawAndroid.read()).cfg.design.items);
+  const commit=async()=>{await saveBoard(p);return draft();};
   const ids=()=>p.locator('#templates button').evaluateAll(els=>els.map(e=>e.dataset.template));
   const catalog=await p.evaluate(()=>PawPresets.catalog);
   assert.equal(catalog.length,120);
@@ -115,27 +117,32 @@ async function checkLibrary(p) {
   }
   await tap('#changeStory');await p.fill('#partsSearch','猫店长');await tap('#partTemplates [data-template=meow]');
   await tap('#partsList [data-kind=icon]');await tap('#insertParts');
-  const [cat]=await draft();assert.equal(cat.icon,'boss');assert.ok(!cat.group);
+  assert.deepEqual(await draft(),[]);
+  const [cat]=await commit();assert.equal(cat.icon,'boss');assert.ok(!cat.group);
   assert.equal(await p.getAttribute('.icon-groups [aria-pressed=true]','data-icons'),'萌友');
+  await tap('#undo');await tap('#redo');
   await tap('[data-tab=styles]');await tap('#templates [data-template=moonbun]');await tap('#useStory');
-  await tap('#cancel');assert.deepEqual(await draft(),[cat]);
+  await tap('#cancel');await tap('[data-tab=edit]');assert.deepEqual(await commit(),[cat]);
+  await tap('[data-tab=styles]');
   await tap('#templates [data-template=moonbun]');await tap('#takeApart');
-  await tap('#partsList [data-kind=bar]');await tap('#insertParts');assert.equal((await draft()).length,2);
-  await tap('#undo');assert.deepEqual(await draft(),[cat]);await tap('#redo');
+  await tap('#partsList [data-kind=bar]');await tap('#insertParts');assert.equal((await commit()).length,2);
+  await tap('#undo');assert.deepEqual(await commit(),[cat]);await tap('#redo');
   await p.fill('#prop-value','9001');await p.locator('#prop-value').blur();
   await tap('[data-tab=styles]');await tap('#templates [data-template=moonbun]');await tap('#takeApart');
   // Select in reverse stacking order. Only the new pair should share its content.
   await tap('#partsList [data-kind=text][aria-label*="0815"]');await tap('#partsList [data-kind=bar]');
-  await tap('#insertParts');const batch=await draft();
+  await tap('#insertParts');const batch=await commit();
   assert.deepEqual(batch.slice(1).map(e=>[e.kind,e.bind,e.value]),[
     ['bar','包裹号','9001'],['bar','包裹号 2','0815'],['text','包裹号 2','0815']]);
   assert.ok(batch[2].group&&batch[2].group===batch[3].group);
   await tap('[data-tool=ungroup]');await p.fill('#prop-value','1201');await p.locator('#prop-value').blur();
-  assert.deepEqual((await draft()).slice(1).map(e=>e.value),['9001','1201','1201']);
-  await tap('#undo');await tap('#undo');assert.deepEqual(await draft(),batch);
-  await tap('#undo');assert.deepEqual(await draft(),batch.slice(0,2));await tap('#redo');assert.deepEqual(await draft(),batch);
-  await p.reload();assert.deepEqual(await draft(),batch);
-  await tap('#newLabel');await tap('#yes');
+  assert.deepEqual((await commit()).slice(1).map(e=>e.value),['9001','1201','1201']);
+  await tap('#undo');await tap('#undo');assert.deepEqual(await commit(),batch);
+  await tap('#undo');assert.deepEqual(await commit(),batch.slice(0,2));await tap('#redo');assert.deepEqual(await commit(),batch);
+  await p.reload();await start(p);assert.deepEqual(await draft(),batch);
+  await tap('[data-tab=edit]');await tap('[data-tool=text]');await tap('[data-tab=styles]');
+  await tap('#blankCanvas');await tap('#yes');assert.deepEqual(await draft(),batch);
+  assert.deepEqual(await commit(),[]);assert.equal(await p.innerText('#boardCount'),'1');
   console.log('Creative: pagination, filters, surprise, compact screens, group history and binding isolation.');
 }
 
@@ -143,9 +150,10 @@ async function checkParts(p) {
   for(const [w,h] of [[48,30],[30,60]]) {
     if(w!==48) {
       await p.click('#size');await p.fill('#w',String(w));await p.fill('#h',String(h));await p.click('#applySize');
+      await saveBoard(p);
     }
     const result=await p.evaluate(([w,h])=>{
-      const q=s=>document.querySelector(s),tap=s=>q(s).click(),draft=()=>JSON.parse(PawAndroid.read()).cfg.design;
+      const q=s=>document.querySelector(s),tap=s=>q(s).click();
       const different=(a,b)=>JSON.stringify(a)!==JSON.stringify(b);
       const all=new Set(),issues=[];
       let layers=0;
@@ -162,11 +170,11 @@ async function checkParts(p) {
           if(e.kind==='icon') all.add(e.icon);
           layers++;
         }
-        tap('#allParts');tap('#insertParts');const doc=draft(),groups=new Set(doc.items.map(e=>e.group));
+        tap('#allParts');tap('#insertParts');const doc=commitParts(),groups=new Set(doc.items.map(e=>e.group));
         if(groups.size!==1||!doc.items[0].group) issues.push([id,'group']);
         for(const e of doc.items) delete e.group;
         if(different(doc,d)) issues.push([id,'placement']);
-        tap('#undo');if(draft().items.length) throw Error(id+' undo');
+        tap('#undo');if(commitParts().items.length) throw Error(id+' undo');
       }
       return {layers,issues,icons:all.size};
     },[w,h]);
@@ -174,29 +182,31 @@ async function checkParts(p) {
     console.log(`Creative: ${w} × ${h} mm, ${result.layers} individual tiles, ${result.icons} icons, 120 grouped inserts and undos.`);
   }
   await p.evaluate(()=>{
-    const q=s=>document.querySelector(s),tap=s=>q(s).click(),draft=()=>JSON.parse(PawAndroid.read()).cfg.design.items;
+    const q=s=>document.querySelector(s),tap=s=>q(s).click();
     const keys=Object.keys(PawArt.icons),groups=Object.entries(PawArt.groups);
     if(keys.length!==80||new Set(groups.flatMap(([,list])=>list)).size!==80) throw Error('icon catalogue');
     for(const [group,list] of groups) for(const key of list) {
       tap(`[data-icons="${group}"]`);tap(`.d-icons [data-tool="${key}"]`);
-      if(draft()[0]?.icon!==key||!PawArt.icons[key]) throw Error('add '+key);
-      tap('#undo');
+      if(commitParts().items[0]?.icon!==key||!PawArt.icons[key]) throw Error('add '+key);
+      tap('#undo');if(commitParts().items.length) throw Error('undo '+key);
     }
     tap('.d-icons [data-tool=cat]');
     for(const [group,list] of groups) for(const key of list) {
       tap(`[data-icons="${group}"]`);tap(`.d-icons [data-tool="${key}"]`);
-      if(draft()[0]?.icon!==key) throw Error('replace '+key);
+      if(commitParts().items[0]?.icon!==key) throw Error('replace '+key);
     }
     const db=JSON.parse(PawAndroid.read());
-    db.cfg.design.items=Array(79).fill(draft()[0]);PawAndroid.save(JSON.stringify(db));
+    db.cfg.design.items=Array(79).fill(db.cfg.design.items[0]);
+    db.boards.find(b=>b.id===db.printId).cfg=db.cfg;PawAndroid.save(JSON.stringify(db));
   });
-  await p.reload();
+  await p.reload();await start(p);await p.click('[data-tab=edit]');
   await p.click('[data-tool=parts]');await p.click('#partTemplates [data-template=meow]');
   await p.click('#partsList .part-group button');await p.click('#insertParts');
   assert.ok(await p.isVisible('#storyParts'));assert.match(await p.innerText('#toast'),/还能加入 1 层/);
   await p.click('#partsList .part-group button');await p.click('#partsList [data-kind=icon]');await p.click('#insertParts');
   const count=()=>p.evaluate(()=>JSON.parse(PawAndroid.read()).cfg.design.items.length);
-  assert.equal(await count(),80);await p.click('#undo');assert.equal(await count(),79);
+  assert.equal(await count(),79);await saveBoard(p);assert.equal(await count(),80);
+  await p.click('#undo');await saveBoard(p);assert.equal(await count(),79);
   console.log('Creative: add/replace 80 icons; capacity overflow is atomic.');
 }
 
@@ -209,8 +219,18 @@ async function checkParts(p) {
     p.on('request',r=>{if(/^https?:/.test(r.url())) errors.push('Unexpected network access');});
     await p.addInitScript(()=>{
       window.PawAndroid={read:()=>localStorage.getItem('db')||'{}',save:s=>{localStorage.setItem('db',s);return true;},post:()=>{}};
+      // The exhaustive in-page loops use the same two-step save as the UI checks.
+      window.commitParts=()=>{
+        const el=id=>document.getElementById(id);
+        el('save').click();
+        if(el('workspaceSave').hidden||el('saveConfirm').disabled) throw Error('expected a modified board');
+        el('saveConfirm').click();
+        if(!el('backdrop').hidden||el('save').classList.contains('dirty')) throw Error('save failed');
+        return JSON.parse(PawAndroid.read()).cfg.design;
+      };
     });
     await p.goto(pathToFileURL(path.resolve(__dirname,'../app/src/main/assets/index.html')).href);
+    await start(p);
     await checkLibrary(p);await checkParts(p);await checkPaper(p);
     assert.deepEqual(errors,[]);
   } finally {await browser.close();}

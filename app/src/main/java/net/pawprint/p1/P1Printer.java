@@ -39,11 +39,15 @@ final class P1Printer {
     private BluetoothLeScanner scanner;
     private ScanCallback fallback;
     private boolean scanning, ready, printing, disposed;
-    private int session, search, nextPage, livePage, calibrationJob;
+    private int session, search, nextPage, livePage, liveJob, epoch, dpi, width;
     private Bitmap activeBitmap;
     private final StringBuilder trace = new StringBuilder();
     private long startedAt;
-    private boolean disconnectedDuringPrint;
+    private boolean disconnectedDuringPrint, foreground, retryWaiting;
+    private PrinterLink link = new PrinterLink();
+    private final PrinterBattery battery;
+    private int level = -1;
+    private long lastBattery;
 
     // Only fixed status strings, numeric job parameters and enum names. Never record
     // the printer address, displayed name, asset fields, bitmap or exception text.
@@ -56,7 +60,7 @@ final class P1Printer {
     private void beginTrace(LabelSpec spec, PrinterInfo info) {
         startedAt = SystemClock.elapsedRealtime();
         trace.setLength(0);
-        trace.append("P1 · 1.3.0 · ").append(calibrationJob != 0 ? "校准样张" : spec.testOnly ? "文字测试" : spec.light ? "轻印标签" : "标准标签")
+        trace.append("P1 · 1.4.0 · ").append(liveJob > 0 ? "校准样张" : spec.testOnly ? "文字测试" : spec.light ? "轻印标签" : "标准标签")
                 .append(" · ").append(info.getAddressType()).append("\n")
                 .append(spec.dotsWide/8).append(" × ").append(spec.dotsHigh/8).append(" mm · ")
                 .append(spec.copies).append(" 张 · 浓度 ").append(spec.darkness+1).append(" · 速度 ").append(spec.speed+1);
@@ -89,7 +93,9 @@ final class P1Printer {
         }
     }
 
-    P1Printer(Events sink, Consumer<String> logger) { events = sink; log = logger; }
+    P1Printer(android.content.Context context, Events sink, Consumer<String> logger) {
+        events = sink; log = logger; battery = new PrinterBattery(context, main);
+    }
     boolean busy() { return printing; }
 
     private void ensureApi() {
@@ -121,6 +127,12 @@ final class P1Printer {
                     if (state == PrinterState.Connected || state == PrinterState.Connected2) {
                         if (disconnectedDuringPrint) return;
                         main.removeCallbacks(connectTimeout);
+                        if (!ready) {
+                            link.opened(SystemClock.elapsedRealtime());
+                            if (foreground) main.postDelayed(monitor, 1800);
+                        }
+                        PrinterInfo info = api.getPrinterInfo();
+                        if (info != null) { dpi = info.deviceDPI; width = info.deviceWidth; }
                         ready = true;
                         state();
                     } else if (state == PrinterState.Printing && printing) {
@@ -130,10 +142,12 @@ final class P1Printer {
                             if (disconnectedDuringPrint) return;
                             disconnectedDuringPrint = true;
                             ready = false;
+                            level = -1;
+                            events.send("interrupted", "session", session, "message", "蓝牙中断，已停止后续打印，请核对出纸");
                             record("蓝牙连接中断，等待最终回执");
                             // The SDK may report Disconnected before its specific Failed reason.
-                            main.postDelayed(() -> reset("连接中断，未收到最终回执"), 650);
-                        } else reset(ready ? "P1 已断开连接" : "连接失败，请确认打印机已开机且未被微打占用");
+                            main.postDelayed(() -> recover("连接中断，未收到最终回执"), 650);
+                        } else recover(ready ? "P1 已断开连接" : "连接失败，请确认打印机已开机且未被微打占用");
                     }
                 });
             }
@@ -155,8 +169,8 @@ final class P1Printer {
                         log.accept("[SDK 回执] 旧页 " + progress.name());
                         return;
                     }
-                    // Only a positively identified page can authorize the next calibration print.
-                    if (calibrationJob != 0 && progress == PrintProgress.Success && !hasKey &&
+                    // A success without the exact SDK key must never authorize another page.
+                    if (liveJob != 0 && progress == PrintProgress.Success && !hasKey &&
                             (data == null || !Integer.toString(livePage).equals(String.valueOf(data.pageKey)))) {
                         record("忽略缺少当前页标识的回执，等待确认");
                         return;
@@ -165,14 +179,15 @@ final class P1Printer {
                             " page=" + data.pageKey + " copy=" + data.printCopy) +
                             (info instanceof Integer ? " count=" + info : ""));
                     if (progress == PrintProgress.Success) {
-                        finish(true, "打印完成");
+                        if (disconnectedDuringPrint) finish(false, "蓝牙中断，请先核对出纸，避免重打");
+                        else finish(true, "打印完成");
                     } else if (progress == PrintProgress.Failed) {
                         String reason = info instanceof Enum<?> ? ((Enum<?>) info).name() : "Other";
                         record("SDK 失败码：" + reason);
                         finish(false, failure(reason));
                     } else if (progress == PrintProgress.StartCopy && info instanceof Integer) {
                         record("开始第 " + info + " 张");
-                        events.send("progress", "copy", info);
+                        events.send("progress", "copy", info, "job", liveJob, "session", session, "pageKey", livePage);
                     } else if (progress == PrintProgress.DataEnded) record("数据传输结束，等待出纸结果");
                 });
             }
@@ -186,8 +201,70 @@ final class P1Printer {
     }
 
     private final Runnable scanTimeout = () -> { stopScan(); devices(); };
-    private final Runnable connectTimeout = () -> reset("连接超时，请唤醒 P1，关闭其他占用蓝牙的打印应用");
-    private final Runnable printTimeout = () -> reset("等待打印机回执超时");
+    private final Runnable connectTimeout = () -> recover("连接超时，请唤醒 P1，关闭其他占用蓝牙的打印应用");
+    private final Runnable printTimeout = () -> recover("等待打印机回执超时");
+
+    void foreground(boolean active) {
+        foreground = active;
+        main.removeCallbacks(monitor);
+        main.removeCallbacks(reopen);
+        if (!active) {
+            // Invalidate even bridge messages delayed until after the Activity resumes.
+            epoch++;
+            events.send("paused", "epoch", epoch);
+            if (battery.reading()) lastBattery = 0;
+            battery.close();
+        }
+        else if (retryWaiting) main.postDelayed(reopen, 1200);
+        else if (ready) main.postDelayed(monitor, 1200);
+    }
+
+    private final Runnable monitor = new Runnable() {
+        @Override public void run() {
+            if (!foreground || disposed || !ready || api == null) return;
+            boolean open = true;
+            if (!printing) {
+                try { open = api.isPrinterOpened(); } catch (RuntimeException | LinkageError ignored) { open = false; }
+                if (link.lost(open)) { recover("P1 已离线"); return; }
+                if (open && (lastBattery == 0 || (level >= 0 && SystemClock.elapsedRealtime() - lastBattery >= 120000))) battery(false);
+            }
+            main.postDelayed(this, open ? 12000 : 1200);
+        }
+    };
+
+    void battery(boolean manual) {
+        if (!foreground || !ready || printing || selected == null || battery.reading()) return;
+        lastBattery = SystemClock.elapsedRealtime();
+        events.send("battery", "session", session, "reading", true, "level", level);
+        battery.read(selected.mac, manual, n -> {
+            level = n;
+            events.send("battery", "session", session, "level", n);
+            if (manual && n < 0) events.send("notice", "message", "未读到标准蓝牙电量，当前连接或固件可能不支持");
+        });
+    }
+
+    private void recover(String reason) {
+        int delay = disposed || selected == null ? 0 : link.retry(SystemClock.elapsedRealtime());
+        if (delay == 0) {
+            reset(link.attempt() >= 3 ? "重连 3 次未恢复，请重新搜索 P1" : reason);
+            return;
+        }
+        Target previous = selected;
+        release(reason, true);
+        selected = previous;
+        retryWaiting = true;
+        log.accept("[重连] 等待第 " + link.attempt() + " 次尝试，不重发任务");
+        state();
+        if (foreground) main.postDelayed(reopen, delay);
+    }
+
+    private final Runnable reopen = () -> {
+        if (disposed || !foreground || selected == null || !retryWaiting) return;
+        retryWaiting = false;
+        try { ensureApi(); startConnection(); }
+        catch (SecurityException denied) { reset("请检查蓝牙权限"); }
+        catch (RuntimeException | LinkageError failure) { recover("未恢复 P1 连接，请重新搜索"); }
+    };
 
     void scan(BluetoothAdapter bluetooth) {
         if (selected != null) { state(); return; }
@@ -264,7 +341,8 @@ final class P1Printer {
             } catch (org.json.JSONException ignored) { continue; }
             list.put(item);
         }
-        events.send("devices", "items", list, "scanning", scanning);
+        // Even an empty list invalidates all candidates from the preceding scan.
+        events.send("devices", "items", list, "search", search, "scanning", scanning);
     }
 
     void stopScan() {
@@ -289,46 +367,55 @@ final class P1Printer {
         stopScan();
         ensureApi();
         selected = devices.get(id);
+        link = new PrinterLink();
+        startConnection();
+    }
+
+    private void startConnection() {
         log.accept("[连接] 入口=" + selected.transport + " · " + (selected.address != null ? "openPrinterByAddress" : "openPrinter"));
         state();
         main.postDelayed(connectTimeout, 24000);
         boolean started = selected.address != null ? api.openPrinterByAddress(selected.address)
                 : api.openPrinter(selected.paired);
-        if (!started) reset("未能开始连接，请确认蓝牙和附近设备权限");
+        if (!started) recover("未能开始连接，请确认蓝牙和附近设备权限");
     }
 
     void state() { state(0); }
 
     private void state(int completedJob) {
-        if (ready && (api == null || !api.isPrinterOpened()) && !printing) {
-            reset("打印机已离线，请重新连接");
-            return;
-        }
         events.send("state", "name", selected == null ? "" : selected.name, "session", session,
-                "job", printing ? calibrationJob : completedJob,
+                "battery", ready ? level : -1, "retry", !ready && selected != null ? link.attempt() : 0,
+                "reading", battery.reading(), "epoch", epoch, "queued", link.queued(), "dpi", dpi, "width", width,
+                "job", printing ? liveJob : completedJob, "pageKey", printing || completedJob != 0 ? livePage : 0,
                 "status", printing ? "printing" : ready ? "ready" : selected != null ? "connecting" : "offline");
     }
 
     void print(Bitmap bitmap, LabelSpec spec) { print(bitmap, spec, 0, session); }
 
-    private void result(int job, int token, boolean ok, String message) {
-        events.send("result", "job", job, "session", token, "ok", ok, "message", message);
+    private void result(int job, int token, int key, boolean ok, String message) {
+        events.send("result", "job", job, "session", token, "pageKey", key, "ok", ok, "message", message);
     }
 
     void print(Bitmap bitmap, LabelSpec spec, int job, int expectedSession) {
-        if (printing || expectedSession != session) {
-            if (job != 0) result(job, expectedSession, false, "连接已改变或打印机忙，未提交校准页");
+        print(bitmap, spec, job, expectedSession, 0, epoch);
+    }
+
+    void print(Bitmap bitmap, LabelSpec spec, int job, int expectedSession, int key, int expectedEpoch) {
+        if (!foreground || expectedEpoch != epoch || printing || expectedSession != session ||
+                (job < 0 && !link.claim(job, key))) {
+            result(job, expectedSession, key, false, "应用、连接或任务已改变，本次未提交，请核对出纸");
             state();
             return;
         }
         if (api == null || !ready || selected == null || !api.isPrinterOpened()) {
-            reset("请先连接 P1，再点一键打印");
+            result(job, session, key, false, "连接暂未就绪，本次未提交，请稍后手动打印");
+            if (ready) recover("P1 已离线"); else state();
             return;
         }
         PrinterInfo info = api.getPrinterInfo();
         if (info == null || !spec.fitsPrinter(info.deviceDPI, info.deviceWidth)) {
             log.accept("[预检] " + (info==null ? "设备信息为空" : "不匹配 DPI=" + info.deviceDPI + " width=" + info.deviceWidth));
-            result(job, session, false, "请检查打印机分辨率及标签宽度，或重新连接 P1");
+            result(job, session, key, false, "请检查打印机分辨率及标签宽度，或重新连接 P1");
             return;
         }
         if (info.deviceAddress != null && !info.deviceAddress.isEmpty() &&
@@ -337,11 +424,16 @@ final class P1Printer {
             return;
         }
         if (!spec.testOnly && (bitmap == null || !spec.matches(bitmap.getWidth(), bitmap.getHeight()))) {
-            result(job, session, false, "点阵尺寸错误，未提交打印");
+            result(job, session, key, false, "点阵尺寸错误，未提交打印");
             return;
         }
-        calibrationJob = job;
-        livePage = nextPage = (nextPage % 65535) + 1;
+        if (battery.reading()) { battery.close(); lastBattery = 0; }
+        liveJob = job;
+        if (job < 0) livePage = key;
+        else {
+            livePage = 2 * nextPage + 1;
+            nextPage = (nextPage + 1) % 32768;
+        }
         beginTrace(spec, info);
         if (bitmap != null) logInk(bitmap);
         Bundle params = new Bundle();
@@ -400,10 +492,10 @@ final class P1Printer {
         record(ok ? "SDK 返回成功" : message);
         printing = false;
         activeBitmap = null;
-        int job = calibrationJob;
-        calibrationJob = 0;
-        result(job, session, ok, message);
-        if (disconnectedDuringPrint) reset("");
+        int job = liveJob;
+        liveJob = 0;
+        result(job, session, livePage, ok, message);
+        if (disconnectedDuringPrint || !api.isPrinterOpened()) recover("P1 已断开连接");
         else state(job);
     }
 
@@ -413,9 +505,16 @@ final class P1Printer {
     }
 
     void reset(String message) {
+        release(message, false);
+    }
+
+    private void release(String message, boolean recovering) {
+        battery.close(); level = -1; lastBattery = 0; retryWaiting = false;
+        dpi = width = 0;
+        if (!recovering) link = new PrinterLink();
         log.accept("[会话结束] " + (message.isEmpty() ? "释放连接" : message) + "，任务在途=" + printing);
-        int job = calibrationJob, token = session;
-        calibrationJob = 0;
+        int job = liveJob, token = session;
+        liveJob = 0;
         session++;
         main.removeCallbacksAndMessages(null);
         boolean uncertain = printing;
@@ -433,7 +532,8 @@ final class P1Printer {
         if (disposed) return;
         // Deliver a pending failure before publishing the new session; otherwise
         // the WebView must discard the old receipt as stale, losing its reason.
-        if (uncertain) result(job, token, false, message + "，请先核对出纸，避免重打");
+        if (uncertain) result(job, token, livePage, false, message + "，请先核对出纸，避免重打");
+        if (recovering) return;
         state();
         if (!uncertain && !message.isEmpty()) events.send("error", "message", message);
     }

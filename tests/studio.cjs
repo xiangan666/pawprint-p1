@@ -6,6 +6,7 @@ const path=require('node:path');
 const {pathToFileURL}=require('node:url');
 const calibration=require('./calibration.cjs');
 const {checkStrokes}=require('./strokes.cjs');
+const {start,saveBoard}=require('./legacy-helpers.cjs');
 
 function decode(raw,W,H,template) {
   if(template==='bar') {
@@ -84,6 +85,7 @@ async function test(browser) {
   const snap=()=>page.evaluate(()=>document.querySelector('#label').toDataURL().split(',')[1]);
   assert.deepEqual(errors,[]);
   assert.equal(await page.evaluate(()=>{const ids=[...document.querySelectorAll('[id]')].map(e=>e.id);return ids.length===new Set(ids).size;}),true);
+  await start(page); await tap('[data-tab=edit]');
   assert.equal(await page.locator('#warning').isVisible(),false);
   const db=()=>page.evaluate(()=>JSON.parse(PawAndroid.read()));
   const preset=c=>[c.qualityVersion,c.light,c.density,c.speed];
@@ -112,12 +114,17 @@ async function test(browser) {
   assert.deepEqual(await page.locator('#templates [data-template]:visible').evaluateAll(nodes=>nodes.map(n=>n.dataset.template).sort()),
     ['bar','cat','grid','minimal']);
   await tap('#templates [data-template=grid]');await tap('#useStory');
+  assert.deepEqual(await db(),initial); await saveBoard(page);
   await editItem('text','固定资产'); await setValue('网络设备');
   await tap('[data-tab=styles]'); await tap('#templates [data-template=cat]'); await tap('#useStory'); await tap('#cancel');
+  await tap('[data-tab=edit]'); await saveBoard(page);
   await editItem('text','网络设备');
+  await setValue('待替换');
   await tap('[data-tab=styles]'); await tap('#templates [data-template=cat]'); await tap('#useStory'); await tap('#yes');
+  await saveBoard(page);
   await editItem('text','固定资产'); await setValue('资产铭牌');
   await tap('[data-pane=add]'); await screen('editor');
+  await saveBoard(page);
   await tap('[data-tab=print]');
   assert.equal(await page.innerText('#print span'),'确认打印');
   assert.equal(await page.innerText('#printStock'),'48 × 30 mm');
@@ -196,6 +203,7 @@ async function test(browser) {
   assert.equal(await page.inputValue('#offsetX'),'0');
   assert.equal(await page.inputValue('#offsetY'),'0');
   await editItem('qr','ZC-2026-001'); await setValue('设备-研发-003');
+  await saveBoard(page);
   await tap('[data-tab=print]');
   const rgba=await page.evaluate(()=>Array.from(document.querySelector('#label').getContext('2d').getImageData(0,0,384,240).data));
   assert.equal(jsQR(Uint8ClampedArray.from(rgba),384,240)?.data,'设备-研发-003');
@@ -203,10 +211,13 @@ async function test(browser) {
   await editItem('qr','设备-研发-003'); await setValue('P1-0099'); await tap('[data-tool=advance]');
   assert.equal(await page.inputValue('#prop-value'),'P1-0100');
   const numbers=cfg=>cfg.design.items.filter(e=>e.bind==='编号').map(e=>e.value);
+  await saveBoard(page);
   assert.deepEqual(numbers((await db()).cfg),['P1-0100','P1-0100']);
-  await tap('#save'); assert.equal(await page.getAttribute('#saveRecord','aria-pressed'),'true');
+  await tap('#save'); await tap('#saveToShelf'); assert.equal(await page.getAttribute('#saveRecord','aria-pressed'),'true');
   await page.fill('#designName','机房设备'); await tap('#designSubmit');
-  await tap('[data-tool=advance]'); await page.reload();
+  await tap('[data-tool=advance]');
+  assert.deepEqual(numbers((await db()).cfg),['P1-0100','P1-0100']);
+  await saveBoard(page); await page.reload(); await start(page);
   const restored=await db();
   assert.deepEqual(numbers(restored.cfg),['P1-0101','P1-0101']);
   assert.deepEqual(restored.saved.map(r=>r.name),['机房设备']);
@@ -215,23 +226,25 @@ async function test(browser) {
   await page.fill('#query','无匹配项'); assert.equal(await page.locator('#records .record').count(),0);
   await page.fill('#query','键盘'); await tap('#records .load'); await tap('#yes');
   assert.ok(await page.isVisible('#designer'));
+  assert.deepEqual(await db(),restored); await saveBoard(page);
   assert.deepEqual(numbers((await db()).cfg),['P1-0100','P1-0100']);
-  await tap('#save'); await page.fill('#designName','不应保存'); await tap('#close');
+  await tap('#save'); await tap('#saveToShelf'); await page.fill('#designName','不应保存'); await tap('#close');
   assert.deepEqual((await db()).saved,restored.saved);
   await tap('#library'); await tap('#records .remove'); await tap('#yes');
   assert.equal(await page.locator('#records .record').count(),0); assert.deepEqual((await db()).saved,[]);
   await tap('[data-tab=edit]');
   await tap('#size'); await page.fill('#w','49'); await tap('#applySize');
   assert.ok(await page.isVisible('#sizes')); await page.fill('#w','40'); await tap('#applySize');
+  assert.equal((await db()).cfg.w,48); await saveBoard(page); assert.equal((await db()).cfg.w,40);
   await tap('[data-tab=print]');
   assert.equal(await page.locator('#label').getAttribute('width'),'320');
   await tap('#zoom'); await tap('#download'); await tap('#close');
   assert.equal((await calls('export'))[0].png,await snap());
   console.log('UTF-8, numbering, save/search/delete/restore, bounds, PNG parity: OK');
 
-  await editItem('qr','P1-0100'); await setValue(''); await tap('[data-tab=print]'); await tap('#print');
+  await editItem('qr','P1-0100'); await setValue(''); await saveBoard(page); await tap('[data-tab=print]'); await tap('#print');
   assert.match(await page.innerText('#warning'),/二维码内容为空/); assert.equal((await calls('scan')).length,0);
-  await editItem('qr',''); await setValue('P1-0100'); await tap('[data-tab=print]'); await tap('#print');
+  await editItem('qr',''); await setValue('P1-0100'); await saveBoard(page); await tap('[data-tab=print]'); await tap('#print');
   assert.equal((await calls('scan')).length,1); assert.equal((await calls('print')).length,0);
   await notify({type:'devices',items:[{name:'P1-DEMO',search:3,id:0,transport:'BLE'}],scanning:true});
   await tap('.target'); assert.deepEqual((await calls('connect'))[0],{action:'connect',id:0,search:3});
@@ -264,12 +277,12 @@ async function test(browser) {
   assert.match(await page.innerText('#toast'),/核对出纸/);
   assert.ok(await page.isEnabled('#print'));
   await page.evaluate(()=>{
-    const db=JSON.parse(PawAndroid.read());
+    const db={}; // A real 1.0.0 record has no boards or printId.
     db.label={...window.fixture,name:'测试键盘',number:'P1-0100',title:'资产铭牌'};
     db.cfg={w:40,h:30,density:15,speed:1,template:'cat',templateTitles:{grid:'网络设备'}};
     db.saved=[{label:db.label,cfg:db.cfg}]; PawAndroid.save(JSON.stringify(db));
   });
-  await page.reload();
+  await page.reload(); await start(page);
   const migrated=await page.evaluate(()=>JSON.parse(PawAndroid.read()));
   assert.equal(migrated.cfg.density,6); assert.equal(migrated.saved[0].cfg.density,6);
   assert.equal(migrated.label,undefined); assert.equal(migrated.saved[0].label,undefined);
@@ -304,7 +317,7 @@ async function test(browser) {
   assert.equal((await calls('probe')).length,1); assert.equal((await calls('print')).length,0);
   console.log('v1.0.0 migration, gentle mode, native test, receipt and log commands: OK');
   await page.evaluate(()=>{
-    const db=JSON.parse(PawAndroid.read());
+    const db={};
     db.label={...window.fixture,title:'原始标题'};
     db.profiles={'40x30':{x:-4,y:2,pw:319,ph:240}};
     db.cfg={w:40,h:30,light:true,density:6,speed:1,template:'grid',offsetX:.25,offsetY:-.5,
@@ -313,7 +326,7 @@ async function test(browser) {
       .map(params=>({label:db.label,cfg:{...db.cfg,...params}}));
     PawAndroid.save(JSON.stringify(db));
   });
-  await page.reload(); await tap('[data-tab=settings]');
+  await page.reload(); await start(page); await tap('[data-tab=settings]');
   const upgraded=await db();
   assert.deepEqual(preset(upgraded.cfg),[1,false,8,1]);
   assert.deepEqual(upgraded.saved.map(e=>preset(e.cfg)),[[1,false,8,1],[1,false,8,1],[1,true,4,2],[1,false,10,3]]);
@@ -322,7 +335,7 @@ async function test(browser) {
   }
   await page.fill('#density','9'); await page.fill('#speed','3');
   await tap('#light'); assert.deepEqual(preset((await db()).cfg),[1,true,6,1]);
-  await page.reload(); await tap('[data-tab=settings]');
+  await page.reload(); await start(page); await tap('[data-tab=settings]');
   assert.deepEqual(preset((await db()).cfg),[1,true,6,1],'the new light preset must survive a second load');
   assert.equal(await page.getAttribute('#density','max'),'6');
   await page.fill('#density','5'); await page.fill('#speed','2'); await tap('#light');
