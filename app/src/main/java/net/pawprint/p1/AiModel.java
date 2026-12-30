@@ -15,6 +15,24 @@ import java.util.regex.Pattern;
 /** Only keep recognized limits and effort names, never a provider's raw model record. */
 final class AiModel {
     static final int MIN_CONTEXT = 512, MAX_CONTEXT = 8_388_608, MAX_OUTPUT = 1_048_576;
+    // Decimal presets. Providers reporting exact binary limits keep those numbers
+    // untouched unless the user explicitly picks another value.
+    static final List<Integer> CONTEXT_STEPS = Collections.unmodifiableList(Arrays.asList(
+            32_000, 64_000, 128_000, 200_000, 256_000, 1_000_000));
+    static final List<Integer> OUTPUT_STEPS = Collections.unmodifiableList(Arrays.asList(
+            8_000, 16_000, 32_000, 64_000, 128_000));
+
+    static String displayTokens(String amount) {
+        if (amount == null || !amount.matches("[1-9][0-9]{0,7}")) return amount;
+        int n = Integer.parseInt(amount);
+        if (n % 1_000_000 == 0) return n / 1_000_000 + "M";
+        return n % 1000 == 0 ? n / 1000 + "K" : amount;
+    }
+
+    static String expandTokens(String amount) {
+        if (amount == null || !amount.matches("[1-9][0-9]{0,4}[kKmM]")) return amount;
+        return amount.substring(0, amount.length() - 1) + (amount.matches(".*[mM]") ? "000000" : "000");
+    }
     private static final Pattern ID = Pattern.compile("[^\\p{Cntrl}\\p{Cf}\\p{Zl}\\p{Zp}]{1,256}");
     private static final List<String> MANUAL = Collections.unmodifiableList(
             Arrays.asList("none", "minimal", "low", "medium", "high", "xhigh", "max"));
@@ -258,8 +276,8 @@ final class AiModel {
             }
         }
 
-        void context(String value) { context = value; contextEdited = true; }
-        void output(String value) { output = value; outputEdited = true; }
+        void context(String value) { context = expandTokens(value); contextEdited = true; }
+        void output(String value) { output = expandTokens(value); outputEdited = true; }
         void effort(String value) { effort = value; effortEdited = true; }
         void budget(String value) { budget = value; budgetEdited = true; }
 
@@ -282,6 +300,13 @@ final class AiModel {
         int contextTokens() throws AiRelay.Failure { return positive(context, "上下文"); }
         int outputTokens() throws AiRelay.Failure { return positive(output, "最大输出"); }
         int budgetTokens() throws AiRelay.Failure { return budget.isEmpty() ? 0 : positive(budget, "思考预算"); }
+
+        boolean selectable(boolean isOutput, int value) {
+            if (!isOutput) return CONTEXT_STEPS.contains(value) && (hints.contextLimit == 0 || value <= hints.contextLimit);
+            int window = positiveOrZero(context);
+            return OUTPUT_STEPS.contains(value) && (hints.outputLimit == 0 || value <= hints.outputLimit)
+                    && (window == 0 || value < window) && value > positiveOrZero(budget);
+        }
 
         int budgetPreset(int level) {
             int limit = positiveOrZero(output);

@@ -64,7 +64,8 @@ async function run(browser) {
   await start(page);
   assert.deepEqual(errors,[]);
   assert.match(await page.locator('footer').ariaSnapshot(),/设置/);
-  await state(7); await tap('settingsOpen'); await tap('gapOpen');
+  const startupWrites=await page.evaluate(()=>writes);assert.ok(startupWrites>0);
+  await state(7); await tap('settingsOpen'); await tap('toPaper'); await tap('gapOpen');
   assert.match(await page.locator('#gapPanel').ariaSnapshot(),/单张实测/);
   const original=await db();
   assert.equal(original.cfg.gap100,193); assert.equal(original.cfg.offsetX,1.25);
@@ -95,12 +96,12 @@ async function run(browser) {
     return green>500&&pink>500;
   }),'missing box or sample overlay');
   assert.deepEqual(await db(),original);
-  assert.equal(await page.evaluate(()=>writes),1,'review must not write the shelf');
+  assert.equal(await page.evaluate(()=>writes),startupWrites,'review must not write the shelf');
   await tap('gapApply'); await cleared();
   const cfg={...original.cfg,gap100};
   const expected={...original,cfg,boards:original.boards.map(b=>b.id===original.printId?{...b,cfg}:b)};
   assert.deepEqual(await db(),expected);
-  await page.reload(); await start(page); await state(7); await tap('settingsOpen');
+  await page.reload(); await start(page); await state(7); await tap('settingsOpen'); await tap('toPaper');
   assert.equal(await page.inputValue('#gap100'),(gap100/100).toFixed(2));
   await tap('gapOpen');
   for(const bad of ['not-an-image',jpeg({gap:0,cutLine:.5,scale:8}),jpeg({count:2}),jpeg({gap:[1,2]}),jpeg({gap:12})]) {
@@ -119,7 +120,8 @@ async function run(browser) {
     assert.equal((await db()).cfg.gap100,stored);
   };
   await manual('8.13',gap100); await page.evaluate(()=>{window.fail=false;});
-  await tap('light'); await tap('light');
+  await tap('settingsBack'); await tap('toQuality'); await tap('light'); await tap('light');
+  await tap('settingsBack'); await tap('toPaper');
   assert.deepEqual(await db(),expected,'a later write must not persist a failed measurement');
   await tap('gapOpen');
   await send(await pick()); await review(); await page.evaluate(()=>hide(true)); await cleared();
@@ -146,7 +148,7 @@ async function run(browser) {
   assert.deepEqual([resized.cfg.w,resized.cfg.gap100],[40,gap100]);
   await page.locator('[data-tool=text]').tap(); await page.fill('#prop-value','尚未发布');
   await page.locator('#prop-value').blur(); await tap('settingsOpen');
-  await page.fill('#density','9');
+  await tap('toQuality'); await page.fill('#density','9');await tap('settingsBack'); await tap('toPaper');
   for(const s of ['','-0.1','10.01','1.234','1e0','NaN','+0','12']) await manual(s,gap100);
   await manual('0',0); await manual('10.00',1000); await manual('0.01',1); await manual('2.39',239);
   const settings=await db();

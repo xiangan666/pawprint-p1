@@ -83,13 +83,13 @@
     function discard() {
       pages=committed.map(clone);dirty.clear();history=null;select(printId,true);
     }
-    function add(source) {
+    function add(source,layout) {
       if(pages.length>=limit) return toast('最多 12 张画布');
       sync();const base=source?.cfg||get();
       const name=PawExchange.names(pages)(source?PawExchange.clip(source.name,26)+' 副本':`画布 ${pages.length+1}`);
       let id;do {id='b'+(++serial).toString(36);} while(stored(id)||pages.some(b=>b.id===id));
-      const design=source?D.copy(base.design):D.blank(base.w,base.h);
-      pages.push({id,name,cfg:{...base,design,designId:'',recordId:'',loose:!!source}});
+      const design=layout|| (source?D.copy(base.design):D.blank(base.w,base.h));
+      pages.push({id,name,cfg:{...base,design,designId:'',recordId:'',loose:!!source||!!layout}});
       touch([id]);select(id,true);return id;
     }
     function move(id,position) {
@@ -173,6 +173,13 @@
       for(const id of changes.keys()) dirty.add(id);
       history=prev;revision++;if(changes.has(activeId)) activate(current().cfg);refresh();return true;
     }
+    function addLayout(design,version) {
+      const next=D.restore(design);
+      if(!next||version!==revision||next.w!==get().w||next.h!==get().h) throw Error('画布已变更，请重新打样');
+      if(pages.length>=limit) throw Error('已达 12 张画布上限');
+      sync();const prev={pages:pages.map(clone),dirty:new Set(dirty),activeId};
+      add(null,next);history=prev;mark();
+    }
     function undoAI() {
       if(!history) return;
       sync();const before=history;
@@ -203,7 +210,7 @@
     }
     $('printBoard').onchange=()=>preview($('printBoard').value);
     refresh();
-    return {list,state,settingsState,accept,pending,touch,review,discard,select,preview,applyAI,undoAI,refresh,applyTemplate,
+    return {list,state,settingsState,accept,pending,touch,review,discard,select,preview,applyAI,addLayout,undoAI,refresh,applyTemplate,
       operate,version:()=>revision,id:()=>activeId,printed:()=>stored(printId),dirty:()=>dirty.has(activeId),canUndo:()=>!!history};
   };
 })();

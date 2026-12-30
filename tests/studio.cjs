@@ -130,6 +130,7 @@ async function test(browser) {
   assert.equal(await page.innerText('#printStock'),'48 × 30 mm');
   await screen('print');
   await tap('#printOptions'); assert.ok(await page.isVisible('#settings'));
+  assert.equal(await page.locator('#settingsHome button:visible').count(),6);
   await tap('#settingsPreview'); assert.ok(await page.isVisible('#printPage'));
   await checkNavigation(page,tap);
   assert.ok((await db()).cfg.design.items.some(e=>e.kind==='text'&&e.value==='资产铭牌'));
@@ -189,7 +190,7 @@ async function test(browser) {
   }
   const margins=await page.evaluate(()=>{const c=document.createElement('canvas');PawLabel.render(c,window.fixture,{w:48,h:30,template:'cat',light:true});const p=c.getContext('2d').getImageData(0,0,384,240).data;let xs=[],ys=[];for(let y=0;y<240;y++)for(let x=0;x<384;x++)if(p[(y*384+x)*4]===0){xs.push(x);ys.push(y)}return [Math.min(...xs),Math.max(...xs),Math.min(...ys),Math.max(...ys)]});
   assert.ok(margins[0]>0&&margins[1]<383&&margins[2]>0&&margins[3]<239);
-  await tap('[data-tab=settings]');
+  await tap('[data-tab=settings]'); await tap('#toPaper');
   await page.locator('#contentScale').fill('120');
   await page.locator('#offsetX').fill('123456.75');
   await page.locator('#offsetY').fill('-98765.25');
@@ -293,12 +294,12 @@ async function test(browser) {
     for(const value of ['测试键盘','资产铭牌']) assert.ok(texts.some(e=>e.value===value&&!e.hidden));
     assert.ok(texts.some(e=>e.value==='网络设备'&&e.hidden),'alternate stock title must survive as an editable hidden layer');
   }
-  await tap('[data-tab=settings]'); await tap('#light');
+  await tap('[data-tab=settings]'); await tap('#toQuality'); await tap('#light');
   await page.locator('#density').fill('15');
   await notify({type:'state',status:'ready',name:'P1-DEMO'});
   await tap('[data-tab=print]'); await tap('#print'); assert.match(await page.innerText('#question'),/浓度.*15/);
   await tap('#cancel'); assert.equal((await calls('print')).length,0);
-  await tap('[data-tab=settings]'); await tap('#light'); assert.equal(await page.inputValue('#density'),'6');
+  await tap('[data-tab=settings]'); await tap('#toQuality'); await tap('#light'); assert.equal(await page.inputValue('#density'),'6');
   await tap('#probe'); await tap('#cancel'); assert.equal((await calls('probe')).length,0);
   await tap('#probe'); await tap('#yes');
   assert.deepEqual(await calls('probe'),[{action:'probe',w:40,h:30}]);
@@ -326,7 +327,7 @@ async function test(browser) {
       .map(params=>({label:db.label,cfg:{...db.cfg,...params}}));
     PawAndroid.save(JSON.stringify(db));
   });
-  await page.reload(); await start(page); await tap('[data-tab=settings]');
+  await page.reload(); await start(page); await tap('[data-tab=settings]'); await tap('#toQuality');
   const upgraded=await db();
   assert.deepEqual(preset(upgraded.cfg),[1,false,8,1]);
   assert.deepEqual(upgraded.saved.map(e=>preset(e.cfg)),[[1,false,8,1],[1,false,8,1],[1,true,4,2],[1,false,10,3]]);
@@ -335,7 +336,7 @@ async function test(browser) {
   }
   await page.fill('#density','9'); await page.fill('#speed','3');
   await tap('#light'); assert.deepEqual(preset((await db()).cfg),[1,true,6,1]);
-  await page.reload(); await start(page); await tap('[data-tab=settings]');
+  await page.reload(); await start(page); await tap('[data-tab=settings]'); await tap('#toQuality');
   assert.deepEqual(preset((await db()).cfg),[1,true,6,1],'the new light preset must survive a second load');
   assert.equal(await page.getAttribute('#density','max'),'6');
   await page.fill('#density','5'); await page.fill('#speed','2'); await tap('#light');

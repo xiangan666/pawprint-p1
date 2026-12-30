@@ -2,6 +2,7 @@
 const assert=require('node:assert/strict');
 
 async function start(page) {
+  await page.waitForSelector('#upgrading',{state:'hidden',timeout:5000});
   // A reduced-motion intro can finish between the visibility check and a tap.
   await page.locator('#opening').evaluate(el=>{if(!el.hidden) el.click();});
   assert.ok(await page.isHidden('#opening'));

@@ -18,6 +18,12 @@ public final class MaintenanceLogTest {
         String text = new MaintenanceLog(folder).read();
         check(text.contains("断开") && text.contains("RuntimeException"));
         check(!text.contains("12345678") && !text.contains("AA:BB") && !text.contains("asset-secret"));
+        String masked=first.line("Bearer hidden123 sk-notreal https://example.org/?a=private token=tokenvalue test@example.org");
+        check(!masked.matches("(?s).*(hidden123|notreal|example|tokenvalue|private).*"));
+        check(MaintenanceLog.event("cat secret", 42)==null && MaintenanceLog.event("UPGRADE_ERROR", 25).contains("#25"));
+        check(MaintenanceLog.record("SecretFile").equals("document"));
+        check(MaintenanceLog.outcome("aiReply", "content", "hidden", "error", "secret", "request", 8).equals("[AI] aiReply #8 ERROR"));
+        check(MaintenanceLog.outcome("aiDelta", "content", "secret")==null);
         check(MaintenanceLog.version("1.0.20250101").equals("1.0.20250101"));
         check(MaintenanceLog.version("P1-12345678").equals("未知"));
         for (int i=0; i<5400; i++) first.append(first.line("[SDK 回执] StartCopy · 连接、提交、传输结束 测试事件 #"+i));

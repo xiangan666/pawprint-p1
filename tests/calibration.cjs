@@ -250,7 +250,7 @@ async function checkWorkflow({page,tap,notify,calls,screen,snap}) {
     const before=await db();
     await tap('#paperSettings');await page.fill('#w',String(w));await tap('#applySize');
     assert.deepEqual(await db(),before);
-    await saveBoard(page);await tap('[data-tab=settings]');assert.equal((await db()).cfg.w,w);
+    await saveBoard(page);await tap('[data-tab=settings]');await tap('#toPaper');assert.equal((await db()).cfg.w,w);
   };
   const photo=async (options={})=>page.evaluate(photograph,{...options,jpeg:true});
   const pick=async (button='#calChoose')=>{await tap(button);return (await calls('pickCalibration')).at(-1).request;};
@@ -266,7 +266,7 @@ async function checkWorkflow({page,tap,notify,calls,screen,snap}) {
   assert.deepEqual(actual.cfg.design.items.map(e=>[e.kind,e.value]),[['text','P1']]);
   assert.deepEqual(actual.saved[0].cfg.design,actual.cfg.design);
   await tap('[data-tab=print]'); await tap('#more'); await tap('#more');
-  await tap('[data-tab=settings]'); await tap('#calOpen');
+  await tap('[data-tab=settings]'); await tap('#toPaper'); await tap('#calOpen');
   await checkPrintPair({page,tap,notify,calls,screen});
   const cancelled=await pick();
   await notify({type:'calibrationPhoto',request:cancelled,error:'已取消选图'});
@@ -405,9 +405,9 @@ async function checkWorkflow({page,tap,notify,calls,screen,snap}) {
   },{png:job.png,p:measured});
   assert.deepEqual(projected,[384,240,true]);
   await notify({type:'result',ok:true,message:'打印完成'});
-  await tap('[data-tab=settings]');
+  await tap('[data-tab=settings]'); await tap('#toPaper');
   await page.fill('#offsetX','0.375'); await page.locator('#offsetX').blur();
-  await page.reload(); await start(page); await tap('[data-tab=settings]');
+  await page.reload(); await start(page); await tap('[data-tab=settings]'); await tap('#toPaper');
   assert.equal(await page.inputValue('#offsetX'),'0.375');
   await changeSize(40); assert.equal((await db()).cfg.offsetX,0);
   assert.doesNotMatch(await page.innerText('#calSummary'),/已校准/);
@@ -419,7 +419,7 @@ async function checkWorkflow({page,tap,notify,calls,screen,snap}) {
   assert.deepEqual(reloaded.cfg.design,actual.cfg.design);
   assert.deepEqual(reloaded.profiles['48x30'],measured);
   assert.equal(reloaded.profiles['40x30'].x,-8);
-  await tap('[data-tab=settings]'); await tap('#calOpen'); await tap('#calClear');
+  await tap('[data-tab=settings]'); await tap('#toPaper'); await tap('#calOpen'); await tap('#calClear');
   assert.deepEqual(Object.keys((await db()).profiles),['40x30']);
   await tap('#resetSettings'); await tap('#yes'); assert.deepEqual((await db()).profiles,{});
   console.log('Paired and legacy photos: both orders, conflicts, retry, stale photos, preview, apply/undo, old offsets, two sizes and PNG parity: OK');

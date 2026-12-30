@@ -176,3 +176,28 @@ test('every bundled preset remains editable and round-trips through the real por
     reopens(result.boards);
   }
 });
+
+test('studio adapter handles common editing replies while preserving strict transactions',()=>{
+  const b=board('zy7');make(b.design,'text',{value:'标题'});
+  const id=b.id+':e1',before=json(b);
+  const {system,text}=A.prepare([b],'改字',{focus:[id],history:[],studio:{},guide:''});
+  assert.ok(system.includes(id));assert.deepEqual(JSON.parse(text).focus,[id]);
+  const op=set(id,{value:'手冲咖啡'},b.id);
+  for(const body of [json({ops:[op]}),'```json\n'+json({ops:[op]})+'\n```',
+    '这是方案：\n```JSON\n'+json({ops:[op]})+'\n```\n请确认',
+    json({operations:[{op:'update',layerId:'e1',changes:{text:'手冲咖啡'}}]}),
+    json({op:'set',id,value:'手冲咖啡'}),json([set(id,{value:'手冲咖啡',w:380},b.id)])]) {
+    const r=A.decode([b],body);assert.equal(r.count,1);assert.equal(r.boards[0].design.items[0].value,'手冲咖啡');
+    assert.equal(!!r.adapted,body!==json({ops:[op]}));reopens(r.boards);assert.equal(json(b),before);
+  }
+  assert.equal(A.decode([b],'普通建议：先确认副标题。').plain,true);
+  for(const body of ['{"ops":[],"o\\u0070s":[]}',json({op:'set',id,props:{value:'一',text:'二'}}),
+    json({op:'set',id,board:'b2',value:'a'}),json({ops:[op,{op:'set',id,props:{x:-300}}]}),
+    json({op:'set',id,changes:{pic:'x'}}),json({op:'set',id,properties:{width:801}}),
+    json({op:'set',id,changes:{value:'A'},action:{op:'print'}}),
+    '```json\n'+json({ops:[op]})+'\n```\n```json\n{}\n```',
+    '```json\n{"op":"set","id":"e1","props":{"value":"同名","value":"重复"}}\n```']) {
+    assert.throws(()=>A.decode([b],body),chinese);assert.equal(json(b),before);
+  }
+  assert.throws(()=>A.decode([b,board(2)],json({op:'set',id:'e1',value:'a'})),chinese);
+});

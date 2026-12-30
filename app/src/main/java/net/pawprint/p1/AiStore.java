@@ -5,11 +5,9 @@ import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
 import android.util.AtomicFile;
 
-import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
-import java.io.DataOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -21,12 +19,18 @@ import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 
-/** Private, non-backed-up config. The endpoint, model and key are authenticated as one unit. */
+/** Private, non-backed-up vault. All connections, the selection and the search credential are authenticated together. */
 final class AiStore {
     private static final String ALIAS = "net.pawprint.p1.ai.v1", PROVIDER = "AndroidKeyStore";
     private static final int IV_SIZE = 12;
 
     private AiStore() { }
+
+    static boolean exists(Context context) {
+        try {
+            File f = file(context).getBaseFile();return f.exists() || new File(f.getPath()+".bak").exists();
+        } catch (IOException e) { return true; }
+    }
 
     private static AtomicFile file(Context context) throws IOException {
         File dir = context.getNoBackupFilesDir();
@@ -52,33 +56,48 @@ final class AiStore {
         return generator.generateKey();
     }
 
-    static synchronized AiRelay.Config load(Context context) throws IOException, GeneralSecurityException {
+    private static byte[] decrypt(Context context) throws IOException, GeneralSecurityException {
         AtomicFile file = file(context);
         byte[] encrypted;
-        try { encrypted = file.readFully(); }
-        catch (FileNotFoundException absent) {
+        try (FileInputStream stream = file.openRead(); DataInputStream in = new DataInputStream(stream)) {
+            long size = stream.getChannel().size();
+            if (size < IV_SIZE + 16 || size > IV_SIZE + 16 + AiProfiles.MAX_BYTES) throw new IOException();
+            encrypted = new byte[(int) size];
+            in.readFully(encrypted);
+            if (in.read() != -1) throw new IOException();
+        } catch (FileNotFoundException absent) {
             if (file.getBaseFile().exists()) throw absent;
             return null;
         }
-        if (encrypted.length < IV_SIZE + 16 || encrypted.length > 16 * 1024) throw new IOException();
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.DECRYPT_MODE, key(false), new GCMParameterSpec(128, encrypted, 0, IV_SIZE));
-        byte[] data = cipher.doFinal(encrypted, IV_SIZE, encrypted.length - IV_SIZE);
-        try (DataInputStream in = new DataInputStream(new ByteArrayInputStream(data))) {
-            return AiRelay.Config.read(in);
-        } finally { Arrays.fill(data, (byte) 0); }
+        return cipher.doFinal(encrypted, IV_SIZE, encrypted.length - IV_SIZE);
     }
 
-    static synchronized void save(Context context, AiRelay.Config config) throws IOException, GeneralSecurityException {
+    static synchronized AiProfiles load(Context context) throws IOException, GeneralSecurityException {
+        byte[] data = decrypt(context);
+        if (data == null) return AiProfiles.empty();
+        try { return AiProfiles.read(data); }
+        finally { Arrays.fill(data, (byte) 0); }
+    }
+
+    /** Only the first-upgrade task may enter the legacy decoder. Never clear unreadable settings here. */
+    static synchronized void migrate(Context context) throws IOException, GeneralSecurityException {
+        byte[] data = decrypt(context);
+        if (data == null) return;
+        AiProfiles converted;
+        try { converted = AiProfiles.readForUpgrade(data); }
+        finally { Arrays.fill(data, (byte) 0); }
+        if (converted != null) save(context, converted);
+    }
+
+    static synchronized void save(Context context, AiProfiles profiles) throws IOException, GeneralSecurityException {
+        if (profiles.isEmpty()) { clear(context); return; }
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.ENCRYPT_MODE, key(true));
         byte[] iv = cipher.getIV();
         if (iv == null || iv.length != IV_SIZE) throw new GeneralSecurityException();
-        ByteArrayOutputStream plain = new ByteArrayOutputStream();
-        try (DataOutputStream data = new DataOutputStream(plain)) {
-            config.write(data);
-        }
-        byte[] bytes = plain.toByteArray();
+        byte[] bytes = profiles.encode();
         byte[] encrypted;
         try { encrypted = cipher.doFinal(bytes); }
         finally { Arrays.fill(bytes, (byte) 0); }
@@ -93,8 +112,7 @@ final class AiStore {
             throw failure;
         }
         // AtomicFile can report a failed rename only in the system log on some API levels.
-        AiRelay.Config readBack = load(context);
-        if (!config.sameAs(readBack)) throw new IOException();
+        if (!profiles.sameAs(load(context))) throw new IOException();
     }
 
     static synchronized void clear(Context context) throws IOException, GeneralSecurityException {

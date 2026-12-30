@@ -2,7 +2,7 @@
  * replaced in place. Losing power during a batch cannot expose half a batch. */
 (() => {
   'use strict';
-  const D=PawDesign,P=PawPortable,legacyKey='pawprint.p1.v1';
+  const D=PawDesign,P=PawPortable,browserKey='pawprint.p1.workspace';
   function unpack(text) {
     const db=JSON.parse(text);
     function expand(d) {
@@ -47,13 +47,16 @@
     let serial=0,blocked=false,indices=[],templates,records;
     const check=ok=>{if(!ok) throw Error('本机标签库读取失败');};
     const discard=key=>{try {native.shelfRemove(key);} catch (_) { /* already unreferenced */ }};
+    function raw() {return files?native.shelfGet('root'):native?native.read():localStorage.getItem(browserKey)||'';}
     function read() {
       try {
-        const root=files?native.shelfGet('root'):'';
-        check(root!==null);
-        if(!root) return unpack((native?native.read():localStorage.getItem(legacyKey))||'{}');
+        const root=raw();check(root!==null);
+        if(!root||root==='{}') {check(!native?.buildNumber);return {};}
         const db=unpack(root);
-        check(db.shelf===1&&db.cfg&&D.restore(db.cfg.design)&&Array.isArray(db.indices));
+        check(db.shelf===2&&db.build===PawUpgrade.build&&Array.isArray(db.boards)&&db.cfg&&D.restore(db.cfg.design)&&
+          db.boards.every(b=>b.cfg.qualityVersion===1&&b.cfg.template==='custom')&&!('label' in db));
+        if(!files) {check(Array.isArray(db.saved)&&Array.isArray(db.designs));return db;}
+        check(Array.isArray(db.indices));
         const designs=[],saved=[],keys=new Set();
         for(const key of db.indices) {
           check(/^i[a-z0-9]+$/.test(key));
@@ -80,19 +83,21 @@
       if(ref.pageCount) check(item.pages?.length===ref.pageCount);
       return item;
     }
-    function save({designs,saved,...state}) {
+    function save({designs,saved,...state},verify=false) {
       check(!blocked);
+      state.shelf=2;state.build=PawUpgrade.build;
       if(!files) {
-        const raw=P.pack({...state,designs,saved});
-        if(native) { if(!native.save(raw)) throw Error(); }
-        else localStorage.setItem(legacyKey,raw);
+        const text=P.pack({...state,designs,saved});
+        if(native) { if(!native.save(text)) throw Error(); }
+        else localStorage.setItem(browserKey,text);
+        if(verify) check(raw()===text);
         return {designs,saved};
       }
       const created=[],obsolete=[];
       function write(prefix,text) {
         const key=prefix+nonce+(serial++).toString(36);
         if(!native.shelfPut(key,text)) throw RangeError();
-        created.push(key);return key;
+        created.push(key);if(verify) check(native.shelfGet(key)===text);return key;
       }
       function prepare(list,old,prefix) {
         if(old===list) return list;
@@ -105,7 +110,7 @@
           return {key:write(prefix,P.pack(item)),id:item.id,name:item.name,w:d.w,h:d.h,count,pageCount:item.pages?.length,search:keywords(item)};
         });
       }
-      let next=indices;
+      let next=indices,published=false;
       try {
         if(designs!==templates||saved!==records) {
           designs=prepare(designs,templates,'t');saved=prepare(saved,records,'d');
@@ -113,12 +118,20 @@
           for(let i=0;i<refs.length;i+=48) next.push(write('i',JSON.stringify(refs.slice(i,i+48))));
           obsolete.push(...indices);
         }
-        if(!native.shelfPut('root',P.pack({...state,shelf:1,indices:next}))) throw RangeError();
-      } catch (failure) {created.forEach(discard);throw failure;}
+        const text=P.pack({...state,indices:next});
+        if(!native.shelfPut('root',text)) throw RangeError();
+        published=true;
+        if(verify) check(raw()===text);
+      } catch (failure) {
+        // Until the journal restores the old root, the new files may be live.
+        if(!published) created.forEach(discard);
+        throw failure;
+      }
       indices=next;templates=designs;records=saved;
       obsolete.forEach(discard);
       return {designs,saved};
     }
-    return {read,load,save,matches:(item,q)=>!q||(item.search??keywords(item)).includes(q)};
+    return {read,load,save,raw,matches:(item,q)=>!q||(item.search??keywords(item)).includes(q)};
   };
+  window.PawUnpack=unpack;
 })();

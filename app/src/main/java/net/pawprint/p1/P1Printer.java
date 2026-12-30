@@ -60,7 +60,7 @@ final class P1Printer {
     private void beginTrace(LabelSpec spec, PrinterInfo info) {
         startedAt = SystemClock.elapsedRealtime();
         trace.setLength(0);
-        trace.append("P1 · 1.4.0 · ").append(liveJob > 0 ? "校准样张" : spec.testOnly ? "文字测试" : spec.light ? "轻印标签" : "标准标签")
+        trace.append("P1 · 1.5.0 · ").append(liveJob > 0 ? "校准样张" : spec.testOnly ? "文字测试" : spec.light ? "轻印标签" : "标准标签")
                 .append(" · ").append(info.getAddressType()).append("\n")
                 .append(spec.dotsWide/8).append(" × ").append(spec.dotsHigh/8).append(" mm · ")
                 .append(spec.copies).append(" 张 · 浓度 ").append(spec.darkness+1).append(" · 速度 ").append(spec.speed+1);

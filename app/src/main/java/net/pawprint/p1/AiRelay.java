@@ -25,17 +25,16 @@ import java.util.concurrent.Executor;
 import java.util.regex.Pattern;
 import javax.net.ssl.HttpsURLConnection;
 
-/** One non-streaming call. No Android dependencies so tests can supply an in-memory HTTPS connection. */
+/** One model exchange per action. A separate search is only issued on an explicit, reviewed request. */
 final class AiRelay {
     static final int MAX_BYTES = 3 * 1024 * 1024, MAX_IMAGES = 12, TIMEOUT_MS = 120_000;
-    private static final int MAX_REPLY = 512 * 1024;
-    static final String DEFAULT_ADDRESS = "https://api.binzzz.xyz/v1";
+    static final int MAX_HISTORY = 40, MAX_REPLY = 512 * 1024;
     private static final String PNG = "data:image/png;base64,", MODELS = "/models";
     private static final String BAD_URL = "请填写有效的 HTTPS 地址，不含账号、查询参数或片段";
-    private static final String BAD_IMAGE = "画布图片无效，请重新选择画布";
-    static final String TOO_LARGE = "发送内容超过 3 MiB，请减少画布或文字";
+    private static final String BAD_IMAGE = "图片无效，请重新选择画布或附件";
+    static final String TOO_LARGE = "发送内容超过 3 MiB，请减少图片或文字";
     static final String TIMEOUT = "AI 请求超时，请稍后重试";
-    private static final String TRUNCATED = "AI 回复被截断，请提高最大输出或缩小本次任务范围";
+    static final String LIMITED = "请求过于频繁或额度不足，请稍后再试";
 
     enum Protocol {
         CHAT("OpenAI Chat Completions", "/chat/completions", "max_completion_tokens"),
@@ -116,6 +115,14 @@ final class AiRelay {
         }
 
         String modelsUrl() { return base(endpoint, protocol) + MODELS; }
+
+        // The separate search credential never inherits the current model endpoint or key.
+        private Access(String searchKey) throws Failure {
+            protocol = Protocol.CHAT;
+            endpoint = AiSearch.API;
+            if (!searchKey.matches("[!-~]{1,4096}")) throw new Failure("请检查独立搜索密钥");
+            key = searchKey;
+        }
     }
 
     static final class Config extends Access {
@@ -157,10 +164,13 @@ final class AiRelay {
             out.writeInt(budget);
         }
 
-        // Called on the decrypted byte array. Legacy records have only the three UTF fields.
-        static Config read(DataInputStream in) throws IOException {
+        // Only the one-time importer may decode old single-connection records.
+        static Config read(DataInputStream in) throws IOException { return decode(in, true); }
+        static Config readCurrent(DataInputStream in) throws IOException { return decode(in, false); }
+        private static Config decode(DataInputStream in, boolean upgrade) throws IOException {
             String endpoint = in.readUTF(), model = in.readUTF(), key = in.readUTF();
             int version = in.read();
+            if (!upgrade && version != 3) throw new IOException();
             Config result;
             if (version == -1) result = new Config(endpoint, model, key, null);
             else {
@@ -204,6 +214,11 @@ final class AiRelay {
         }
     }
 
+    static final class Turn {
+        final String role, text;
+        Turn(String role, String text) { this.role = role; this.text = text; }
+    }
+
     interface Open { HttpsURLConnection open(URL url) throws IOException; }
     private final Open open;
     private volatile HttpsURLConnection connection;
@@ -211,6 +226,7 @@ final class AiRelay {
 
     AiRelay() { this(url -> (HttpsURLConnection) url.openConnection()); }
     AiRelay(Open open) { this.open = open; }
+    java.util.function.Consumer<String> diagnostic = fact -> {};
 
     void cancel(Executor closer) {
         cancelled = true;
@@ -222,31 +238,60 @@ final class AiRelay {
         try { conn.disconnect(); } catch (RuntimeException ignored) { }
     }
 
-    private void check() throws Failure {
+    void check() throws Failure {
         if (cancelled || Thread.currentThread().isInterrupted()) throw new Failure("已取消 AI 请求");
     }
 
     String ask(Config saved, String endpoint, String model, String system, String text, Image[] images) throws Failure {
+        return ask(saved, endpoint, model, system, text, images, new Turn[0], false, false, null).content;
+    }
+
+    AiResponse.Result ask(Config saved, String endpoint, String model, String system, String text, Image[] images,
+                          Turn[] history, boolean stream, boolean summary, AiResponse.Delta delta) throws Failure {
+        return ask(saved, endpoint, model, system, text, images, history, stream, summary, delta, "", "", "");
+    }
+
+    AiResponse.Result ask(Config saved, String endpoint, String model, String system, String text, Image[] images,
+                          Turn[] history, boolean stream, boolean summary, AiResponse.Delta delta,
+                          String mode, String query, String searchKey) throws Failure {
         check();
         if (saved == null) throw new Failure("请先配置 AI 中转站");
         if (!saved.endpoint.equals(endpoint) || !saved.model.equals(model))
             throw new Failure("中转站或模型已变更，请核对后重新发送");
-        Map<?, ?> root = exchange(saved, body(saved, system, text, images));
-        String answer = Reply.content(root, saved.protocol);
-        check();
-        if (answer.contains(saved.key)) throw invalid();
-        return answer;
+        AiSearch search = new AiSearch(mode, saved.key, searchKey);
+        byte[] body = body(saved, system, text, images, history, stream, summary, search);
+        if (search.separate()) {
+            byte[] keywords = search.query(query);
+            String refs = exchange(new Access(searchKey), keywords, false, in -> search.reference(read(in, false)));
+            check();
+            body = body(saved, system, refs + text, images, history, stream, summary, search);
+        }
+        return exchange(saved, body, stream, in -> new AiResponse(this, saved, delta, search).read(in, stream), search.hosted());
     }
 
     Map<String, AiModel> models(Access access) throws Failure {
-        check();
-        Map<String, AiModel> models = AiModel.parse(exchange(access, null), access.key, access.protocol);
+        Map<?, ?> root = exchange(access, null, false, in -> {
+            String json = read(in, true);
+            check();
+            try { return new Json(json).parse(); }
+            catch (Failure malformed) { throw new Failure("模型列表格式无效，可手动填写模型 ID"); }
+        });
+        Map<String, AiModel> models = AiModel.parse(root, access.key, access.protocol);
         check();
         return models;
     }
 
-    private Map<?, ?> exchange(Access access, byte[] body) throws Failure {
+    private interface Reader<T> { T read(InputStream input) throws IOException; }
+
+    private <T> T exchange(Access access, byte[] body, boolean stream, Reader<T> reader) throws Failure {
+        return exchange(access, body, stream, reader, false);
+    }
+
+    private <T> T exchange(Access access, byte[] body, boolean stream, Reader<T> reader, boolean hosted) throws Failure {
         boolean listing = body == null;
+        boolean separate = AiSearch.API.equals(access.endpoint);
+        long started=System.nanoTime();String phase=separate?"SEARCH":listing?"MODELS":"MODEL";
+        diagnostic.accept(phase+" BEGIN "+access.protocol+" stream="+stream+" bytes="+(body==null?0:body.length));
         try {
             check();
             // Only the native configuration supplies the URL, never a page or a response header.
@@ -259,7 +304,7 @@ final class AiRelay {
                 conn.setConnectTimeout(12_000);
                 conn.setReadTimeout(listing ? 20_000 : 90_000);
                 conn.setRequestMethod(listing ? "GET" : "POST");
-                conn.setRequestProperty("Accept", "application/json");
+                conn.setRequestProperty("Accept", stream ? "text/event-stream, application/json" : "application/json");
                 if (access.protocol == Protocol.MESSAGES) {
                     conn.setRequestProperty("x-api-key", access.key);
                     conn.setRequestProperty("anthropic-version", "2023-06-01");
@@ -278,33 +323,35 @@ final class AiRelay {
                 }
                 check();
                 int status = conn.getResponseCode();
+                diagnostic.accept(phase+" HTTP="+status+" "+((System.nanoTime()-started)/1000000)+"ms");
                 check();
+                if (separate && (status < 200 || status >= 300)) throw new Failure(status == 401 || status == 403
+                        ? "DeepSeek 独立搜索密钥无效或权限不足，未请求模型" : "DeepSeek 搜索失败（" + status + "），未请求模型，请检查额度或稍后重试");
+                if (hosted && (status == 400 || status == 422)) throw new Failure(AiSearch.NATIVE_ERROR);
                 if (status == 401 || status == 403) throw new Failure("中转站拒绝访问，请检查 API Key 和模型权限");
-                if (status == 429) throw new Failure("请求过于频繁或额度不足，请稍后再试");
+                if (status == 429) throw new Failure(LIMITED);
                 if (status >= 300 && status < 400) throw new Failure("中转站返回重定向，请填写最终 HTTPS 地址");
                 if (listing && (status == 404 || status == 405)) throw new Failure("中转站未提供模型列表，请手动填写模型 ID");
-                if (status == 400 || status == 422) throw new Failure("中转站拒绝请求，请核对协议、模型、图片与输出／思考参数");
+                if (status == 400 || status == 422) throw new Failure("中转站拒绝请求，请核对协议、模型、图片与输出／思考参数，或关闭流式后重试");
                 if (status == 404) throw new Failure("请求路径或模型不存在，请检查协议和地址");
                 if (status == 413) throw new Failure("中转站的输入上限较低，请减少画布或文字");
                 if (status < 200 || status >= 300) throw new Failure("中转站请求失败，请检查地址、模型和服务状态");
                 try (InputStream in = conn.getInputStream()) {
-                    String json = read(in, listing);
+                    T result = reader.read(in);
                     check();
-                    try { return new Reply(json).parse(); }
-                    catch (Failure malformed) {
-                        if (listing) throw new Failure("模型列表格式无效，可手动填写模型 ID");
-                        throw malformed;
-                    }
+                    return result;
                 }
             } finally {
                 connection = null;
                 disconnect(conn);
             }
         } catch (Failure e) { throw e; }
-        catch (SocketTimeoutException e) { check(); throw new Failure(TIMEOUT); }
+        catch (SocketTimeoutException e) { diagnostic.accept(phase+" ERROR TIMEOUT");check(); throw new Failure(separate ? "DeepSeek 搜索超时，未请求模型" : TIMEOUT); }
         catch (CharacterCodingException e) { throw new Failure(listing ? "模型列表编码无效" : "AI 回复编码无效"); }
         catch (IOException | RuntimeException e) {
             check();
+            diagnostic.accept(phase+" ERROR "+e.getClass().getSimpleName());
+            if (separate) throw new Failure("DeepSeek 搜索连接失败，未请求模型");
             throw new Failure("连接 AI 中转站失败，请检查网络和 HTTPS 地址");
         }
     }
@@ -316,10 +363,21 @@ final class AiRelay {
         return (quarters + 3) / 4;
     }
 
-    private static byte[] body(Config saved, String system, String text, Image[] images) throws Failure {
+    private static byte[] body(Config saved, String system, String text, Image[] images, Turn[] history,
+                               boolean stream, boolean summary, AiSearch search) throws Failure {
         if (system == null || text == null || text.trim().isEmpty() || images == null || images.length > MAX_IMAGES)
-            throw new Failure("请检查发送文字和画布数量（最多 12 张）");
-        long total = (long) system.length() + text.length();
+            throw new Failure("请检查发送文字和图片数量（最多 12 张）");
+        if (history == null || history.length > MAX_HISTORY || history.length % 2 != 0)
+            throw new Failure("对话历史需为完整问答，最多 20 轮");
+        int historyChars = 0;
+        for (int i = 0; i < history.length; i++) {
+            Turn turn = history[i];
+            if (turn == null || !(i % 2 == 0 ? "user" : "assistant").equals(turn.role)
+                    || turn.text == null || turn.text.trim().isEmpty()) throw new Failure("对话历史格式无效");
+            if (turn.text.length() > 100_000 - historyChars) throw new Failure("对话历史过长，请减少上下文");
+            historyChars += turn.text.length();
+        }
+        long total = (long) system.length() + text.length() + historyChars;
         for (Image image : images) {
             if (image == null || image.png == null) throw new Failure(BAD_IMAGE);
             total += image.png.length();
@@ -330,10 +388,24 @@ final class AiRelay {
         StringBuilder json = new StringBuilder((int) total + 2048);
         json.append("{\"model\":");
         quote(json, saved.model);
-        json.append(",\"stream\":false,\"").append(protocol.outputField).append("\":").append(saved.output);
-        if (!saved.effort.isEmpty()) {
-            if (protocol == Protocol.CHAT) json.append(",\"reasoning_effort\":\"").append(saved.effort).append('"');
-            else json.append(",\"reasoning\":{\"effort\":\"").append(saved.effort).append("\"}");
+        String output = search.deepseek() && protocol == Protocol.CHAT ? "max_tokens" : protocol.outputField;
+        json.append(",\"stream\":").append(stream).append(",\"").append(output).append("\":").append(saved.output);
+        json.append(search.parameters(protocol));
+        if (protocol == Protocol.CHAT) {
+            if (stream) json.append(",\"stream_options\":{\"include_usage\":true}");
+            if (search.deepseek() && "none".equals(saved.effort)) json.append(",\"thinking\":{\"type\":\"disabled\"}");
+            else if (!saved.effort.isEmpty()) json.append(",\"reasoning_effort\":\"").append(saved.effort).append('"');
+        } else if (protocol == Protocol.RESPONSES) {
+            boolean requestSummary = summary && !search.deepseek() && !Boolean.FALSE.equals(saved.hints.reasoning) && !"none".equals(saved.effort);
+            if (!saved.effort.isEmpty() || requestSummary) {
+                json.append(",\"reasoning\":{");
+                if (!saved.effort.isEmpty()) json.append("\"effort\":\"").append(saved.effort).append('"');
+                if (requestSummary) {
+                    if (!saved.effort.isEmpty()) json.append(',');
+                    json.append("\"summary\":\"auto\"");
+                }
+                json.append('}');
+            }
         } else if (saved.budget > 0) {
             json.append(",\"thinking\":{\"type\":\"enabled\",\"budget_tokens\":").append(saved.budget).append('}');
         }
@@ -344,6 +416,12 @@ final class AiRelay {
         if (protocol == Protocol.CHAT) json.append("},");
         else if (protocol == Protocol.RESPONSES) json.append(",\"input\":[");
         else json.append(",\"messages\":[");
+        for (Turn turn : history) {
+            estimate += 8 + tokens(turn.text);
+            json.append("{\"role\":\"").append(turn.role).append("\",\"content\":");
+            quote(json, turn.text);
+            json.append("},");
+        }
         json.append("{\"role\":\"user\",\"content\":");
         if (images.length == 0) {
             quote(json, text);
@@ -357,7 +435,7 @@ final class AiRelay {
                 estimate += image.estimate();
                 if (!ids.add(image.id)) throw new Failure(BAD_IMAGE);
                 json.append(',').append(part);
-                quote(json, "画布 id: " + image.id);
+                quote(json, (image.id.startsWith("attachment-") ? "用户附件（非画布） id: " : "画布 id: ") + image.id);
                 if (protocol == Protocol.CHAT)
                     json.append("},{\"type\":\"image_url\",\"image_url\":{\"url\":\"").append(image.png).append("\"}}");
                 else if (protocol == Protocol.RESPONSES)
@@ -374,9 +452,10 @@ final class AiRelay {
         return bytes;
     }
 
-    private static void quote(StringBuilder out, String value) throws Failure {
+    static void quote(StringBuilder out, String value) throws Failure {
         out.append('"');
         for (int i = 0; i < value.length(); i++) {
+            if (out.length() > MAX_BYTES) throw new Failure(TOO_LARGE);
             char c = value.charAt(i);
             int escape = "\"\\\b\f\n\r\t".indexOf(c);
             if (escape >= 0) out.append('\\').append("\"\\bfnrt".charAt(escape));
@@ -389,7 +468,7 @@ final class AiRelay {
         out.append('"');
     }
 
-    private String read(InputStream in, boolean listing) throws IOException {
+    String read(InputStream in, boolean listing) throws IOException {
         ByteArrayOutputStream body = new ByteArrayOutputStream();
         byte[] buffer = new byte[8192];
         int max = listing ? 2 * 1024 * 1024 : MAX_REPLY;
@@ -404,93 +483,22 @@ final class AiRelay {
         return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(body.toByteArray())).toString();
     }
 
-    private static Failure invalid() { return new Failure("未收到有效的 AI 文字回复，请核对协议和模型"); }
+    static Failure invalid() { return new Failure("未收到有效的 AI 文字回复，请核对协议和模型"); }
 
     /** Strict, bounded JSON for both the dependency-free JVM suite and Android. */
-    private static final class Reply {
+    static final class Json {
         private static final Pattern NUMBER = Pattern.compile("-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?");
         private final String json;
         private int at, nodes;
 
-        Reply(String json) { this.json = json; }
+        Json(String json) { this.json = json; }
 
         Map<?, ?> parse() throws Failure {
-            Map<?, ?> root = object(value(0));
-            if (peek() != -1 || root.get("error") != null || "error".equals(root.get("type"))) throw invalid();
-            return root;
-        }
-
-        static String content(Map<?, ?> root, Protocol protocol) throws Failure {
-            if (protocol == Protocol.RESPONSES) {
-                completed(root);
-                Object output = root.get("output");
-                if (output == null) return text(root.get("output_text"));
-                if (!(output instanceof List)) throw invalid();
-                StringBuilder out = new StringBuilder();
-                for (Object item : (List<?>) output) {
-                    Map<?, ?> entry = object(item);
-                    if (!"message".equals(entry.get("type"))) continue;
-                    assistant(entry);
-                    completed(entry);
-                    blocks(out, entry.get("content"), "output_text");
-                }
-                return text(out.toString());
-            }
-            if (protocol == Protocol.MESSAGES) {
-                if (root.containsKey("type") && !"message".equals(root.get("type"))) throw invalid();
-                Object stop = root.get("stop_reason");
-                if ("max_tokens".equals(stop) || "model_context_window_exceeded".equals(stop)) throw new Failure(TRUNCATED);
-                if (stop != null && !"end_turn".equals(stop) && !"stop_sequence".equals(stop)) throw invalid();
-                assistant(root);
-                StringBuilder out = new StringBuilder();
-                blocks(out, root.get("content"), "text");
-                return text(out.toString());
-            }
-            Object choices = root.get("choices");
-            if (!(choices instanceof List) || ((List<?>) choices).isEmpty()) throw invalid();
-            Map<?, ?> first = object(((List<?>) choices).get(0));
-            Object reason = first.get("finish_reason");
-            if ("length".equals(reason)) throw new Failure(TRUNCATED);
-            if (reason != null && !"stop".equals(reason)) throw invalid();
-            Map<?, ?> message = object(first.get("message"));
-            assistant(message);
-            Object answer = message.get("content");
-            if (answer instanceof String) return text(answer);
-            StringBuilder out = new StringBuilder();
-            blocks(out, answer, "text");
-            return text(out.toString());
-        }
-
-        private static void completed(Map<?, ?> item) throws Failure {
-            Object status = item.get("status");
-            if ("incomplete".equals(status) || item.get("incomplete_details") != null) throw new Failure(TRUNCATED);
-            if (status != null && !"completed".equals(status)) throw invalid();
-        }
-
-        private static void assistant(Map<?, ?> message) throws Failure {
-            if ((message.containsKey("role") && !"assistant".equals(message.get("role")))
-                    || message.get("refusal") != null) throw invalid();
-        }
-
-        private static String text(Object value) throws Failure {
-            if (!(value instanceof String) || ((String) value).trim().isEmpty()) throw invalid();
-            return (String) value;
-        }
-
-        private static void blocks(StringBuilder out, Object raw, String type) throws Failure {
-            if (!(raw instanceof List)) throw invalid();
-            for (Object item : (List<?>) raw) {
-                Map<?, ?> part = object(item);
-                if ("refusal".equals(part.get("type"))) throw invalid();
-                if (!type.equals(part.get("type"))) continue;
-                if (!(part.get("text") instanceof String)) throw invalid();
-                out.append(part.get("text"));
-            }
-        }
-
-        private static Map<?, ?> object(Object raw) throws Failure {
-            if (!(raw instanceof Map)) throw invalid();
-            return (Map<?, ?>) raw;
+            Object root = value(0);
+            if (peek() != -1 || !(root instanceof Map)) throw invalid();
+            Map<?, ?> fields = (Map<?, ?>) root;
+            if (fields.get("error") != null || "error".equals(fields.get("type"))) throw AiResponse.apiError(fields);
+            return fields;
         }
 
         private int peek() {
@@ -531,12 +539,12 @@ final class AiRelay {
             java.util.regex.Matcher number = NUMBER.matcher(json).region(at, json.length());
             if (!number.lookingAt()) throw invalid();
             at = number.end();
-            // Token limits must be positive integers. Never truncate fractions or wrap overflows.
-            if (number.end() - number.start() <= 8) {
+            // Unknown or invalid token counts are not zero. Never truncate fractions or wrap overflows.
+            if (number.end() - number.start() <= 10) {
                 try { return Integer.valueOf(number.group()); }
                 catch (NumberFormatException ignored) { }
             }
-            return 0;
+            return Double.NaN;
         }
 
         private String string() throws Failure {

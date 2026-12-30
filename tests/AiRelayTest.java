@@ -53,7 +53,8 @@ public final class AiRelayTest {
     private static final class Mock extends HttpsURLConnection {
         final ByteArrayOutputStream body = new ByteArrayOutputStream();
         boolean closed, read;
-        int status = 200;
+        int status = 200, opens, chunk = Integer.MAX_VALUE, consumed;
+        byte[] raw;
         String reply = OK;
         Runnable beforeReply = () -> { };
         Mock() throws IOException { super(new URL(URL)); }
@@ -67,7 +68,14 @@ public final class AiRelayTest {
         @Override public int getResponseCode() { beforeReply.run(); return status; }
         @Override public InputStream getInputStream() {
             read = true;
-            return new ByteArrayInputStream(reply.getBytes(StandardCharsets.UTF_8));
+            return new ByteArrayInputStream(raw != null ? raw : reply.getBytes(StandardCharsets.UTF_8)) {
+                @Override public int available() { return 0; } // No read-ahead across simulated network chunks.
+                @Override public int read(byte[] bytes, int offset, int length) {
+                    int n = super.read(bytes, offset, Math.min(chunk, length));
+                    if (n > 0) consumed += n;
+                    return n;
+                }
+            };
         }
         @Override public InputStream getErrorStream() { throw new AssertionError("Read error body"); }
 
@@ -98,6 +106,7 @@ public final class AiRelayTest {
 
         AiRelay relay(String expected) {
             return new AiRelay(address -> {
+                opens++;
                 check(address.toString().equals(expected));
                 return this;
             });
@@ -121,6 +130,301 @@ public final class AiRelayTest {
 
     private static String send(Mock mock, AiRelay.Config saved, AiRelay.Image... images) throws Exception {
         return mock.relay(saved.endpoint).ask(saved, saved.endpoint, MODEL, "规则", "问题", images);
+    }
+
+    private static final AiRelay.Turn[] HISTORY = {
+            new AiRelay.Turn("user", "上次\n\"问题\""), new AiRelay.Turn("assistant", "回答🐾")
+    };
+
+    private static AiRelay.Config defaults(AiRelay.Protocol protocol) throws Exception {
+        return config(protocol, AiModel.DEFAULT, 8192, 2048, "", 0);
+    }
+
+    private static AiResponse.Result request(Mock mock, AiRelay.Config saved, boolean stream, AiResponse.Delta sink)
+            throws Exception {
+        return mock.relay(saved.endpoint).ask(saved, saved.endpoint, MODEL, "规则", "本次", new AiRelay.Image[]{
+                new AiRelay.Image("attachment-1", PNG)}, HISTORY, stream, true, sink);
+    }
+
+    private static String ordinary(AiRelay.Protocol protocol) {
+        if (protocol == CHAT) return "{\"usage\":{\"prompt_tokens\":34,\"completion_tokens\":12},\"choices\":[{"
+                + "\"message\":{\"content\":\"正文🐾\",\"reasoning_content\":\"公开说明\",\"reasoning\":\"同一字段不要重复\"}}]}";
+        String usage = "{\"usage\":{\"input_tokens\":34,\"output_tokens\":12},";
+        if (protocol == RESPONSES) return usage + "\"status\":\"completed\",\"output\":[{\"type\":\"reasoning\","
+                + "\"summary\":[{\"type\":\"summary_text\",\"text\":\"公开说明\"},{\"type\":\"other\",\"text\":\"private\"}],"
+                + "\"encrypted_content\":\"private\",\"text\":\"private\"},{\"type\":\"message\",\"role\":\"assistant\","
+                + "\"content\":[{\"type\":\"output_text\",\"text\":\"正文🐾\"}]}]}";
+        return usage + "\"type\":\"message\",\"stop_reason\":\"end_turn\",\"content\":["
+                + "{\"type\":\"redacted_thinking\",\"thinking\":\"private\",\"data\":\"private\"},"
+                + "{\"type\":\"thinking\",\"thinking\":\"公开说明\",\"signature\":\"private\"},{\"type\":\"text\",\"text\":\"正文🐾\"}]}";
+    }
+
+    private static void multiTurn() throws Exception {
+        for (AiRelay.Protocol protocol : AiRelay.Protocol.values()) {
+            AiRelay.Config saved = defaults(protocol);
+            for (boolean stream : new boolean[]{false, true}) {
+                Mock mock = new Mock();
+                mock.reply = "\ufeff\n " + ordinary(protocol);
+                AiResponse.Result result = request(mock, saved, stream, (text, reason) -> {
+                    throw new AssertionError("JSON fallback must not fabricate increments");
+                });
+                check(result.content.equals("正文🐾") && result.reasoning.equals("公开说明"));
+                check(result.inputTokens == 34 && result.outputTokens == 12);
+                check(mock.opens == 1 && mock.getRequestProperty("Accept").contains("text/event-stream") == stream);
+                String body = mock.sent(protocol);
+                check(Boolean.valueOf(stream).equals(new AiRelay.Json(body).parse().get("stream")));
+                check(body.contains("{\"role\":\"user\",\"content\":\"上次\\n\\\"问题\\\"\"},{\"role\":\"assistant\",\"content\":\"回答🐾\"},"
+                        + "{\"role\":\"user\",\"content\":["));
+                check(body.contains("用户附件（非画布） id: attachment-1") && !body.contains("画布 id: attachment-")
+                        && body.indexOf("本次") == body.lastIndexOf("本次"));
+                check(body.contains("\"include_usage\":true") == (protocol == CHAT && stream));
+                check(body.contains("\"reasoning\":{\"summary\":\"auto\"}") == (protocol == RESPONSES));
+            }
+            Mock unknown = new Mock();
+            unknown.reply = ordinary(protocol).replace(":34", ":1.2").replace(":12", ":-1");
+            AiResponse.Result missing = request(unknown, saved, false, null);
+            check(missing.inputTokens == null && missing.outputTokens == null);
+            Mock echo = new Mock();
+            echo.reply = ordinary(protocol).replace("公开说明", KEY);
+            fails(() -> request(echo, saved, false, null), "回复");
+        }
+        for (String effort : new String[]{"high", "none", ""}) {
+            Mock mock = new Mock();
+            mock.reply = RESPONSE;
+            AiModel hints = effort.isEmpty() ? hints(RESPONSES, "\"supports_reasoning\":false") : AiModel.DEFAULT;
+            request(mock, config(RESPONSES, hints, 8192, 2048, effort, 0), false, null);
+            String body = mock.sent(RESPONSES);
+            check(effort.equals("high") ? body.contains("\"reasoning\":{\"effort\":\"high\",\"summary\":\"auto\"}")
+                    : !body.contains("summary"));
+        }
+        Mock fallback = new Mock();
+        fallback.reply = ordinary(CHAT).replace("\"reasoning_content\":\"公开说明\",", "").replace(":34", ":0");
+        AiResponse.Result result = request(fallback, defaults(CHAT), false, null);
+        check(result.reasoning.equals("同一字段不要重复") && result.inputTokens == 0);
+
+        AiRelay offline = new AiRelay(address -> { throw new AssertionError("Must reject history before opening"); });
+        AiRelay.Config saved = defaults(CHAT);
+        for (AiRelay.Turn[] bad : new AiRelay.Turn[][]{null, new AiRelay.Turn[42], {HISTORY[0]}, {HISTORY[1], HISTORY[0]},
+                {HISTORY[0], HISTORY[0]}, {null, HISTORY[1]}, {new AiRelay.Turn("system", "x"), HISTORY[1]},
+                {new AiRelay.Turn("user", " "), HISTORY[1]}, {new AiRelay.Turn("user", repeated('x', 100_000)), HISTORY[1]}}) {
+            fails(() -> offline.ask(saved, URL, MODEL, "", "本次", NONE, bad, false, false, null), "历史");
+        }
+        AiRelay.Turn[] large = {new AiRelay.Turn("user", repeated('字', 6200)), HISTORY[1]};
+        fails(() -> offline.ask(saved, URL, MODEL, "", "本次", NONE, large, false, false, null), "估算");
+        AiRelay.Turn[] full = new AiRelay.Turn[40];
+        for (int i = 0; i < full.length; i++) full[i] = new AiRelay.Turn(i % 2 == 0 ? "user" : "assistant", repeated('x', 2500));
+        Mock exact = new Mock();
+        exact.relay().ask(new AiRelay.Config(BASE, MODEL, KEY, null), URL, MODEL, "", "本次", NONE, full, false, false, null);
+        check(exact.opens == 1 && exact.sent().contains("本次"));
+    }
+
+    private static String sse(String json) { return "data: " + json + "\n\n"; }
+
+    private static String chat(String fields) {
+        return sse("{\"id\":\"one-completion\",\"choices\":[{\"index\":0,\"delta\":{" + fields + "}}]}");
+    }
+
+    private static String event(String type, String fields) {
+        return "event: " + type + "\n" + sse("{\"type\":\"" + type + "\"" + (fields.isEmpty() ? "" : "," + fields) + "}");
+    }
+
+    private static String stream(AiRelay.Protocol protocol) {
+        if (protocol == CHAT) {
+            String first = "id: 7\n" + chat("\"reasoning_content\":\"公开\",\"role\":\"assistant\"");
+            return first + first + chat("\"reasoning\":\"说明\"") + chat("\"content\":\"正文\"") + chat("\"content\":\"🐾\"")
+                    + sse("{\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}")
+                    + sse("{\"choices\":[],\ndata: \"usage\":{\"prompt_tokens\":34,\"completion_tokens\":12}}") + "data: [DONE]";
+        }
+        if (protocol == RESPONSES) {
+            String first = event("response.reasoning_summary_text.delta", "\"sequence_number\":1,\"delta\":\"公开\"");
+            return event("response.reasoning_text.delta", "\"delta\":\"private\"") + first + first
+                    + event("response.reasoning_summary_text.delta", "\"sequence_number\":2,\"delta\":\"说明\"")
+                    + event("response.reasoning_summary_text.done", "\"text\":\"公开说明\"")
+                    + event("response.output_text.delta", "\"delta\":\"正文🐾\"")
+                    + event("response.output_text.done", "\"text\":\"正文🐾\"")
+                    + event("response.completed", "\"response\":" + ordinary(protocol));
+        }
+        return event("message_start", "\"message\":{\"role\":\"assistant\",\"usage\":{\"input_tokens\":34,\"output_tokens\":1}}")
+                + event("content_block_start", "\"index\":0,\"content_block\":{\"type\":\"redacted_thinking\",\"data\":\"private\"}")
+                + event("content_block_delta", "\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"private\"}")
+                + event("content_block_start", "\"index\":1,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"公开\"}")
+                + event("content_block_delta", "\"index\":1,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"说明\"}")
+                + event("content_block_delta", "\"index\":1,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"private\"}")
+                + event("content_block_stop", "\"index\":1") + event("ping", "")
+                + event("content_block_start", "\"index\":2,\"content_block\":{\"type\":\"text\",\"text\":\"\"}")
+                + event("content_block_delta", "\"index\":2,\"delta\":{\"type\":\"text_delta\",\"text\":\"正文🐾\"}")
+                + event("message_delta", "\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":12}")
+                + event("message_stop", "");
+    }
+
+    private static final String SEARCH_KEY = "test-only-search-secret";
+    private static AiResponse.Result web(AiRelay relay, AiRelay.Protocol protocol, String mode, boolean stream) throws Exception {
+        AiRelay.Config c=defaults(protocol);
+        return relay.ask(c,c.endpoint,MODEL,"专属规则","完整问题",NONE,HISTORY,stream,false,null,mode,"关键词",SEARCH_KEY);
+    }
+
+    private static void searches() throws Exception {
+        String site="\"url\":\"https://example.org/subject\",\"title\":\"来源\"";
+        String cite="{\"type\":\"url_citation\",\"end_index\":2,"+site+"}";
+        String tool="{\"type\":\"deepseek_web_search\",\"kind\":\"search\",\"status\":\"completed\",\"sources\":[{"+site+"}]}";
+        String hosted="{\"type\":\"web_search_call\",\"status\":\"completed\",\"action\":{\"sources\":[{"+site+"},{\"url\":\"https://other.org\"},{\"url\":\"http://example.org\"}]}}";
+        String result="{\"type\":\"web_search_tool_result\",\"content\":[{\"type\":\"web_search_result\","+site+"}]}";
+        String mark="{\"type\":\"web_search_result_location\","+site+"}";
+        for(boolean streaming:new boolean[]{false,true}) {
+            Mock m=new Mock();m.chunk=3;
+            m.reply=streaming?sse("{\"choices\":[{\"server_tool_event\":{\"call\":"+tool+"}}]}")+stream(CHAT)
+                    :"{\"choices\":[{\"message\":{\"content\":\"正文\",\"server_tool_calls\":[{\"calls\":["+tool+"]}]}}]}";
+            AiResponse.Result r=web(m.relay(),CHAT,"deepseek",streaming);
+            check(r.searchStatus.equals("done")&&r.sources.size()==1&&Boolean.FALSE.equals(r.sources.get(0).get("cited")));
+            check(m.sent().contains("\"type\":\"deepseek_web_search\""));
+            Mock resp=new Mock();resp.chunk=2;
+            resp.reply=streaming?event("response.output_item.done","\"item\":"+hosted)+event("response.output_text.annotation.added","\"annotation\":"+cite)+stream(RESPONSES)
+                    :RESPONSE.replace("\"output\":[","\"output\":["+hosted+",").replace("\"text\":\"A\"","\"text\":\"🐾\"").replace("\"text\":\"B\"","\"text\":\"正文\",\"annotations\":["+cite+"]");
+            r=web(resp.relay(defaults(RESPONSES).endpoint),RESPONSES,"gpt",streaming);
+            check(r.sources.size()==2&&r.sources.get(0).get("cited").equals(true)&&r.sources.get(0).get("end").equals(streaming?2:3));
+            check(resp.sent(RESPONSES).contains("web_search_call.action.sources"));
+            Mock messages=new Mock();messages.chunk=4;
+            messages.reply=streaming?event("content_block_start","\"index\":0,\"content_block\":"+result)
+                    +event("content_block_start","\"index\":1,\"content_block\":{\"type\":\"text\",\"text\":\"🐾好\"}")
+                    +event("content_block_delta","\"index\":1,\"delta\":{\"type\":\"citations_delta\",\"citation\":"+mark+"}")+event("message_stop","")
+                    :MESSAGE.replace("\"content\":[","\"content\":["+result+",").replace("\"text\":\"B\"","\"text\":\"B\",\"citations\":["+mark+"]");
+            r=web(messages.relay(defaults(MESSAGES).endpoint),MESSAGES,"deepseek",streaming);
+            check(r.sources.size()==1&&r.sources.get(0).get("end").equals(2));
+            check(messages.sent(MESSAGES).contains("\"name\":\"deepseek_web_search\""));
+        }
+        Mock chat=new Mock();check(web(chat.relay(),CHAT,"gpt",false).searchStatus.equals("unconfirmed"));
+        check(chat.sent().contains("\"web_search_options\":{}"));
+        Mock unsupported=new Mock();fails(()->web(unsupported.relay(),MESSAGES,"gpt",false),"Responses");check(unsupported.opens==0);
+        Mock rejected=new Mock();rejected.status=422;fails(()->web(rejected.relay(),CHAT,"deepseek",false),"搜索");check(rejected.opens==1);
+        for(int i=0;i<4;i++) {
+            Mock search=new Mock(),model=new Mock();
+            search.reply="{\"type\":\"text\",\"results\":[{"+site+",\"summary\":\"摘录\",\"content\":\"private\"},{"+site+"},{\"url\":\"https://example.org/"+SEARCH_KEY+"\"}]}";
+            AiRelay relay=new AiRelay(addr->{if(addr.toString().equals(AiSearch.API)){check(search.opens++==0);return search;}
+                check(search.closed&&addr.toString().equals(URL)&&model.opens++==0);return model;});
+            if(i==0) {
+                AiResponse.Result r=web(relay,CHAT,"search",false);check(r.sources.size()==1&&r.searchStatus.equals("done"));
+                check(search.body.toString("UTF-8").equals("{\"type\":\"text\",\"query\":\"关键词\",\"count\":5,\"need_content\":false}"));
+                check(("Bearer "+SEARCH_KEY).equals(search.getRequestProperty("Authorization"))&&!search.getInstanceFollowRedirects());
+                String text=model.sent();check(text.contains("摘录")&&text.contains("完整问题")&&text.contains("上次")&&!text.contains("private")&&!text.contains(SEARCH_KEY));
+            } else {
+                if(i==1) search.status=403;
+                if(i==2) search.reply="{\"type\":\"text\",\"results\":[]}";
+                if(i==3) search.beforeReply=()->relay.cancel(Runnable::run);
+                fails(()->web(relay,CHAT,"search",false),i==3?"取消":"未请求模型");check(model.opens==0&&search.opens==1);
+            }
+        }
+        AiSearch independent=new AiSearch("search",KEY,SEARCH_KEY);
+        fails(()->independent.query(KEY),"密钥");fails(()->independent.query(repeated('x',1001)),"1000");
+        for(String invalid:new String[]{"http://example.org","https://user@example.org/","https://example.org:1234/","file:///test","https://127.0.0.1/"}) check(!AiSearch.safeLink(invalid));
+        System.out.println("Search: hosted Chat/Responses/Messages JSON + SSE, independent routing, citations, errors & cancellation OK");
+    }
+
+    private static void streaming() throws Exception {
+        for (AiRelay.Protocol protocol : AiRelay.Protocol.values()) {
+            AiRelay.Config saved = defaults(protocol);
+            for (String separator : new String[]{"\n", "\r\n", "\r"}) {
+                Mock mock = new Mock();
+                mock.chunk = 1; // Split UTF-8, CR/LF, field names, escapes and the completion marker.
+                mock.reply = (": keepalive\n\n" + stream(protocol)).replace("\n", separator);
+                StringBuilder content = new StringBuilder(), reasoning = new StringBuilder();
+                AiResponse.Result full = request(mock, saved, true, (part, summary) -> {
+                    check(!part.isEmpty() || !summary.isEmpty());
+                    check(mock.consumed < mock.reply.getBytes(StandardCharsets.UTF_8).length);
+                    content.append(part);
+                    reasoning.append(summary);
+                });
+                check(content.toString().equals("正文🐾") && reasoning.toString().equals("公开说明"));
+                check(full.content.equals(content.toString()) && full.reasoning.equals(reasoning.toString()));
+                check(full.inputTokens == 34 && full.outputTokens == 12 && mock.closed && mock.opens == 1);
+            }
+            Mock cancelled = new Mock();
+            cancelled.reply = stream(protocol);
+            AiRelay relay = cancelled.relay(saved.endpoint);
+            int[] received = {0};
+            fails(() -> relay.ask(saved, saved.endpoint, MODEL, "", "本次", NONE, HISTORY, true, false, (c, r) -> {
+                received[0]++;
+                relay.cancel(Runnable::run);
+            }), "取消");
+            check(cancelled.closed && cancelled.opens == 1 && received[0] == 1);
+        }
+        Mock same = new Mock();
+        same.reply = chat("\"content\":\"哈\"") + chat("\"content\":\"哈\"") + sse("[DONE]");
+        check(request(same, defaults(CHAT), true, null).content.equals("哈哈"));
+        Mock onlyFinal = new Mock();
+        onlyFinal.reply = event("response.completed", "\"response\":" + ordinary(RESPONSES));
+        check(request(onlyFinal, defaults(RESPONSES), true, null).content.equals("正文🐾"));
+        Mock snapshots = new Mock();
+        snapshots.reply = event("response.output_text.delta", "\"output_index\":1,\"delta\":\"正\"")
+                + event("response.output_text.done", "\"output_index\":1,\"text\":\"正文\"")
+                + event("response.output_text.done", "\"output_index\":1,\"content_index\":1,\"text\":\"🐾\"")
+                + event("response.completed", "");
+        check(request(snapshots, defaults(RESPONSES), true, null).content.equals("正文🐾"));
+        Mock sharedId = new Mock();
+        sharedId.reply = "id: answer\n" + chat("\"content\":\"正\"") + "id: answer\n" + chat("\"content\":\"文\"")
+                + "id: answer\n" + sse("{\"choices\":[{\"finish_reason\":\"stop\"}]}");
+        check(request(sharedId, defaults(CHAT), true, null).content.equals("正文"));
+        Mock flat = new Mock();
+        flat.reply = "{\"output_text\":\"正文\",\"reasoning\":{\"summary\":[{\"type\":\"summary_text\",\"text\":\"说明\"}]}}";
+        check(request(flat, defaults(RESPONSES), false, null).reasoning.equals("说明"));
+    }
+
+    private static void rejectedStream(AiRelay.Protocol protocol, String payload, String reason) throws Exception {
+        Mock mock = new Mock();
+        mock.reply = payload;
+        fails(() -> request(mock, defaults(protocol), true, null), reason);
+        check(mock.opens == 1 && mock.closed);
+    }
+
+    private static void interrupted() throws Exception {
+        String partial = chat("\"content\":\"一半\"");
+        rejectedStream(CHAT, partial, "中断");
+        rejectedStream(CHAT, partial + sse("{\"choices\":[{\"finish_reason\":\"length\"}]}") + sse("[DONE]"), "截断");
+        rejectedStream(CHAT, partial + sse("{\"error\":{\"code\":\"rate_limit_exceeded\",\"message\":\"private\"}}"), "额度");
+        rejectedStream(CHAT, partial + sse("{}"), "回复");
+        rejectedStream(CHAT, chat("\"reasoning_content\":\"只有思考\"") + sse("[DONE]"), "没有正文");
+        rejectedStream(CHAT, partial + sse(repeated('X', 524289)), "过长");
+        rejectedStream(CHAT, chat("\"content\":\"" + repeated('X', 270000) + "\"")
+                + chat("\"content\":\"" + repeated('X', 270000) + "\"") + sse("[DONE]"), "过长");
+        String out = event("response.output_text.delta", "\"delta\":\"一半\"");
+        rejectedStream(RESPONSES, out + event("response.output_text.done", "\"text\":\"一半\""), "中断");
+        rejectedStream(RESPONSES, out + event("response.incomplete", ""), "截断");
+        rejectedStream(RESPONSES, out + event("response.failed", "\"response\":{\"error\":{\"message\":\"private\"}}"), "思考");
+        rejectedStream(RESPONSES, out + event("response.completed", "\"response\":{\"status\":\"incomplete\"}"), "截断");
+        String msg = event("content_block_delta", "\"delta\":{\"type\":\"text_delta\",\"text\":\"一半\"}");
+        rejectedStream(MESSAGES, msg, "中断");
+        rejectedStream(MESSAGES, msg + event("message_delta", "\"delta\":{\"stop_reason\":\"max_tokens\"}"), "截断");
+        rejectedStream(MESSAGES, msg + event("error", "\"error\":{\"type\":\"rate_limit_error\"}"), "额度");
+        Mock invalid = new Mock();
+        invalid.raw = new byte[]{'d', 'a', 't', 'a', ':', ' ', (byte) 0xff, '\n'};
+        fails(() -> request(invalid, defaults(CHAT), true, null), "编码");
+        Mock limited = new Mock();
+        limited.status = 429;
+        fails(() -> request(limited, defaults(CHAT), true, null), "额度");
+        check(limited.closed && !limited.read && limited.opens == 1);
+    }
+
+    private static void secretBoundaries() throws Exception {
+        for (String field : new String[]{"content", "reasoning", "reasoning_content"}) {
+            for (int i = 1; i < KEY.length(); i++) {
+                Mock mock = new Mock();
+                mock.reply = chat("\"" + field + "\":\"安全" + KEY.substring(0, i) + "\"")
+                        + chat("\"" + field + "\":\"" + KEY.substring(i) + "\"") + sse("[DONE]");
+                StringBuilder visible = new StringBuilder();
+                fails(() -> request(mock, defaults(CHAT), true, (c, r) -> visible.append(c).append(r)), "回复");
+                check(visible.toString().equals("安全") && mock.opens == 1);
+            }
+        }
+        // A normal word starting like the key must not lose any characters, including a prefix at EOF.
+        Mock normal = new Mock();
+        normal.reply = chat("\"content\":\"test-\"") + chat("\"content\":\"demo test-p\"") + sse("[DONE]");
+        StringBuilder visible = new StringBuilder();
+        AiResponse.Result result = request(normal, defaults(CHAT), true, (c, r) -> visible.append(c));
+        check(visible.toString().equals("test-demo test-p") && result.content.equals(visible.toString()));
+        Mock across = new Mock();
+        across.reply = chat("\"reasoning\":\"test-\"") + chat("\"content\":\"place\"") + chat("\"content\":\"holder-only\"") + sse("[DONE]");
+        fails(() -> request(across, defaults(CHAT), true, (c, r) -> { throw new AssertionError("Leaked a prefix"); }), "回复");
+        rejectedStream(RESPONSES, event("response.output_text.delta", "\"delta\":\"test-\"")
+                + event("response.completed", "\"response\":{\"output_text\":\"" + KEY + "\"}"), "回复");
     }
 
     private static void protocols() throws Exception {
@@ -280,6 +584,35 @@ public final class AiRelayTest {
         }
         for (int invalid : new int[]{-1, 1, 1023, 2048, 2049})
             fails(() -> config(MESSAGES, AiModel.DEFAULT, 8192, 2048, "", invalid), "思考预算");
+    }
+
+    private static void quickSteps() throws Exception {
+        AiModel.Draft d = new AiModel.Draft(RESPONSES, AiModel.DEFAULT);
+        check(AiModel.CONTEXT_STEPS.equals(Arrays.asList(32000,64000,128000,200000,256000,1000000)));
+        check(AiModel.OUTPUT_STEPS.equals(Arrays.asList(8000,16000,32000,64000,128000)));
+        for (int n : AiModel.CONTEXT_STEPS) {
+            check(d.selectable(false, n));
+            d.context(AiModel.displayTokens(String.valueOf(n)));
+            check(d.contextTokens() == n);
+            for (int out : AiModel.OUTPUT_STEPS) {
+                check(d.selectable(true, out) == (out < n));
+                d.output(AiModel.displayTokens(String.valueOf(out)));
+                check(d.outputTokens() == out && d.issue().isEmpty() == (out < n));
+            }
+        }
+        d.context("256k"); d.output("64K");
+        check(d.contextTokens()==256000 && d.outputTokens()==64000 && d.issue().isEmpty());
+        roundtrip(config(RESPONSES, d.hints, d.contextTokens(), d.outputTokens(), "low", 0));
+        for (String invalid : new String[]{"1.5M", "-20K", "2KK", "99999m", "0K", "200 K", "", "32KB"}) {
+            d.context(invalid);check(!d.issue().isEmpty());
+        }
+        d.context("131072");d.output("8192");check(AiModel.displayTokens(d.context).equals("131072") && d.issue().isEmpty());
+        d.refresh(hints(RESPONSES, "\"context_length\":131072,\"max_output_tokens\":8192"));
+        check(d.selectable(false,128000) && !d.selectable(false,200000));
+        check(d.selectable(true,8000) && !d.selectable(true,16000));
+        check(d.contextTokens()==131072 && d.outputTokens()==8192);
+        AiModel.Draft messages = new AiModel.Draft(MESSAGES, AiModel.DEFAULT);
+        messages.budget("8000");check(!messages.selectable(true,8000) && messages.selectable(true,16000));
     }
 
     private static void editorDrafts() throws Exception {
@@ -528,8 +861,14 @@ public final class AiRelayTest {
         fails(() -> ask(new AiRelay(url -> { throw new SocketTimeoutException(KEY); }), saved), "超时");
         fails(() -> ask(new AiRelay(url -> { throw new IOException("private"); }), saved), "连接");
         protocols();
+        multiTurn();
+        streaming();
+        searches();
+        interrupted();
+        secretBoundaries();
         models();
         effortRanges();
+        quickSteps();
         editorDrafts();
         versionTwo();
         System.out.println("AiRelayTest OK (" + checks + " checks, offline)");

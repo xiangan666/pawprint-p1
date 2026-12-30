@@ -37,6 +37,7 @@ import android.widget.FrameLayout;
 import org.json.JSONException;
 import org.json.JSONObject;
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
@@ -44,6 +45,7 @@ import java.io.OutputStream;
 import java.io.StringReader;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
+import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
@@ -53,24 +55,26 @@ import java.util.concurrent.Executors;
 public final class MainActivity extends Activity {
     private static final int ACCESS = 301, EXPORT = 302, EXPORT_LOG = 303, FIRST_PICKER = 304;
     private static final long MAX_JS_INTEGER = (1L << 53) - 1;
-    private static final String PROFILE = "爪印工坊 v1.4.0 · LPAPI 2.2.20261021 · Android API " + Build.VERSION.SDK_INT;
+    private static final String PROFILE = "爪印工坊 v1.5.0 · LPAPI 2.2.20261021 · Android API " + Build.VERSION.SDK_INT;
     private int nextPickerCode = FIRST_PICKER;
     private PhotoRequest pendingPhoto;
+    private volatile ChatFile pendingChat;
     private volatile TemplateRequest pendingTemplate;
     private volatile int pageGeneration;
     private static final String ORIGIN = "file:///android_asset/";
     private final ExecutorService fileWriter = Executors.newSingleThreadExecutor();
     private final ExecutorService templateIO = Executors.newSingleThreadExecutor();
-    private final AppUpdates updates = new AppUpdates(this, this::send);
-    private final AiBridge ai = new AiBridge(this, this::send);
+    private final AppUpdates updates = new AppUpdates(this, this::send, this::log);
+    private final AiBridge ai = new AiBridge(this, this::send, this::log);
+    private final UbuntuBridge ubuntu = new UbuntuBridge(this, this::send, this::log);
     private ShelfFiles shelf;
     private WebView page;
     private P1Printer printer;
     private SharedPreferences storage;
     private MaintenanceLog history;
-    private boolean recording;
+    private volatile boolean recording;
     private byte[] exportBytes;
-    private boolean destroyed, pageLoaded;
+    private volatile boolean destroyed, pageLoaded;
 
     @Override @SuppressLint("SetJavaScriptEnabled")
     protected void onCreate(Bundle state) {
@@ -126,19 +130,22 @@ public final class MainActivity extends Activity {
             }
             @Override public void onPageStarted(WebView view, String url, Bitmap icon) {
                 pageGeneration++;
+                pageLoaded = false;
+                ubuntu.reset();
                 updates.reset();
                 ai.reset();
                 pendingPhoto = null;
+                pendingChat = null;
                 pendingTemplate = null;
             }
-            @Override public void onPageFinished(WebView view, String url) { pageLoaded = true; }
+            @Override public void onPageFinished(WebView view, String url) { log("[启动] WebView 资源已载入 #" + pageGeneration); }
         });
         page.setWebChromeClient(new android.webkit.WebChromeClient() {
             @Override public boolean onConsoleMessage(android.webkit.ConsoleMessage message) {
                 if (message.messageLevel() == android.webkit.ConsoleMessage.MessageLevel.ERROR) {
                     String src = message.sourceId();
-                    String file = (ORIGIN+"studio.js").equals(src) ? "studio.js" :
-                            (ORIGIN+"label.js").equals(src) ? "label.js" : "WebView";
+                    String file = src != null && src.startsWith(ORIGIN) && src.substring(ORIGIN.length()).matches("[a-z-]{2,32}\\.js")
+                            ? src.substring(ORIGIN.length()) : "WebView";
                     log("[界面错误] " + file + ":" + message.lineNumber());
                 }
                 return true;
@@ -149,11 +156,55 @@ public final class MainActivity extends Activity {
     }
 
     private final class AppBridge {
-        @JavascriptInterface public String read() { return storage.getString("studio", "{}"); }
+        @JavascriptInterface public void diagnostic(String code, long count) {
+            String fact = MaintenanceLog.event(code, count);
+            if (fact != null) log(fact);
+        }
+        @JavascriptInterface public int buildNumber() {
+            try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionCode; }
+            catch (PackageManager.NameNotFoundException e) { return -1; }
+        }
+        @JavascriptInterface public int previousBuild() { return storage.getInt("configBuild", 0); }
+        @JavascriptInterface public boolean hasPreviousData() {
+            return storage.contains("studio") || storage.contains("recording") || storage.contains("lastTrace") || AiStore.exists(MainActivity.this);
+        }
+        @JavascriptInterface public boolean upgradeAi() {
+            if (previousBuild() >= buildNumber()) return false;
+            try { AiStore.migrate(MainActivity.this); return true; }
+            catch (java.security.GeneralSecurityException | IOException | RuntimeException e) {
+                log("[迁移] ERROR VAULT " + MaintenanceLog.fault(e));return false;
+            }
+        }
+        @JavascriptInterface public boolean finishUpgrade() {
+            // Called only after the new root and its dependent records have been verified.
+            int target = buildNumber(), last = previousBuild();
+            if (target <= last) return false;
+            String old = storage.getString("studio", null);
+            if (storage.edit().remove("studio").putInt("configBuild", target).commit()) {
+                log("[迁移] COMMIT " + last + " → " + target);return true;
+            }
+            // SharedPreferences updates the memory cache even on a failed disk write.
+            storage.edit().putInt("configBuild", last).putString("studio", old).commit();
+            return false;
+        }
+        @JavascriptInterface public String read() { return previousBuild() < buildNumber() ? storage.getString("studio", "{}") : "{}"; }
         @JavascriptInterface public String lastTrace() { return storage.getString("lastTrace", ""); }
-        @JavascriptInterface public String shelfGet(String key) { return shelf.get(key); }
-        @JavascriptInterface public boolean shelfPut(String key, String json) { return shelf.put(key, json); }
-        @JavascriptInterface public boolean shelfRemove(String key) { return !"root".equals(key) && shelf.remove(key); }
+        @JavascriptInterface public String shelfGet(String key) {
+            String value = shelf.get(key);
+            if (value == null) log("[存储] ERROR READ " + MaintenanceLog.record(key));
+            return value;
+        }
+        @JavascriptInterface public boolean shelfPut(String key, String json) {
+            long begin = System.nanoTime();boolean ok = shelf.put(key, json);
+            long ms = (System.nanoTime()-begin)/1000000;
+            if (!ok || ms >= 200 || "upgrading".equals(key) || "aiprefs".equals(key))
+                log("[存储] " + (ok ? "WRITE " : "ERROR WRITE ") + MaintenanceLog.record(key) + " " + ms + "ms");
+            return ok;
+        }
+        @JavascriptInterface public boolean shelfRemove(String key) {
+            if ("root".equals(key) && (previousBuild() >= buildNumber() || shelf.get("upgrading") == null || shelf.get("upgrading").isEmpty())) return false;
+            return shelf.remove(key);
+        }
         @JavascriptInterface public void post(String json) {
             if (json == null || json.length() > 16 * 1024 * 1024) return;
             int generation = pageGeneration;
@@ -185,7 +236,7 @@ public final class MainActivity extends Activity {
                             if (!destroyed && generation == pageGeneration) pickTemplate(msg, true);
                         });
                     }
-                } catch (JSONException | StackOverflowError | OutOfMemoryError ignored) { return; }
+                } catch (JSONException | StackOverflowError | OutOfMemoryError failure) { log("[界面] ERROR ENVELOPE " + MaintenanceLog.fault(failure));return; }
                 if (large) return;
             }
             runOnUiThread(() -> { if (!destroyed && generation == pageGeneration) handle(json); });
@@ -195,12 +246,13 @@ public final class MainActivity extends Activity {
     private void log(String facts) {
         if (!recording || destroyed) return;
         String line = history.line(facts);
-        fileWriter.execute(() -> history.append(line));
+        try { fileWriter.execute(() -> history.append(line)); }
+        catch (java.util.concurrent.RejectedExecutionException closed) { /* Activity has stopped. */ }
     }
 
     private void showLogs() {
         fileWriter.execute(() -> {
-            String text = MaintenanceLog.tail(history.read());
+            String text = history.read();
             runOnUiThread(() -> send("logs", "text", text, "enabled", recording));
         });
     }
@@ -227,6 +279,8 @@ public final class MainActivity extends Activity {
 
     private void send(String type, Object... fields) {
         if (destroyed) return;
+        String diagnostic = MaintenanceLog.outcome(type, fields);
+        if (diagnostic != null) log(diagnostic);
         if ("trace".equals(type) && recording && !"".equals(fields[1])) {
             storage.edit().putString("lastTrace", (String) fields[1]).apply();
         }
@@ -247,15 +301,30 @@ public final class MainActivity extends Activity {
     private void handle(String json) {
         try {
             JSONObject msg = new JSONObject(json);
+            String action = msg.getString("action");
+            if (action.matches("pickCalibration|pickGap|pickArtwork|aiPicture|aiDocument|aiExport|importTemplate|exportTemplate|export"))
+                log("[文件] BEGIN " + action + " #" + msg.optLong("request"));
             switch (msg.getString("action")) {
+                case "ubuntu": ubuntu.handle(msg); break;
                 case "scan": scan(true); break;
                 case "stop": printer.stopScan(); break;
                 case "connect": printer.connect(msg.getInt("id"), msg.getInt("search")); break;
                 case "disconnect": printer.disconnect(); break;
-                case "sync": printer.state(); break;
+                case "sync": pageLoaded = true;printer.state(); break;
                 case "battery": printer.battery(true); break;
                 case "aiConfig": ai.config(requestId(msg), Boolean.TRUE.equals(msg.opt("edit"))); break;
+                case "aiSelect": ai.select(requestId(msg), msg.getString("profile")); break;
+                case "aiSource":
+                    String url = msg.getString("url");
+                    if (ai.foreground && AiSearch.safeLink(url)) {
+                        try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)); }
+                        catch (RuntimeException failure) { send("notice", "message", "请复制链接后在浏览器中查看"); }
+                    }
+                    break;
                 case "aiCancel": ai.cancel(requestId(msg)); break;
+                case "aiPicture": pickPhoto(msg, "aiPicture"); break;
+                case "aiDocument": chatFile(msg, false); break;
+                case "aiExport": chatFile(msg, true); break;
                 case "checkUpdates": updates.check(requestId(msg)); break;
                 case "downloadUpdate": updates.download(requestId(msg), msg.optLong("check")); break;
                 case "cancelUpdate": updates.cancel(requestId(msg)); break;
@@ -331,6 +400,7 @@ public final class MainActivity extends Activity {
 
     @Override public void onRequestPermissionsResult(int code, String[] names, int[] results) {
         super.onRequestPermissionsResult(code, names, results);
+        if (code == UbuntuBridge.PERMISSION_REQUEST) { if (!destroyed) ubuntu.permissionResult();return; }
         if (code == ACCESS && !destroyed) {
             try { scan(false); } catch (RuntimeException | LinkageError e) {
                 log("[初始化异常] " + MaintenanceLog.fault(e));
@@ -385,6 +455,7 @@ public final class MainActivity extends Activity {
             code = nextPickerCode;
             nextPickerCode = code == 0xffff ? FIRST_PICKER : code + 1;
         } while ((pendingPhoto != null && pendingPhoto.code == code) ||
+                (pendingChat != null && pendingChat.code == code) ||
                 (pendingTemplate != null && pendingTemplate.code == code));
         return code;
     }
@@ -537,6 +608,76 @@ public final class MainActivity extends Activity {
         });
     }
 
+    // Separate from template imports. Only the system picker can supply a URI.
+    private static final class ChatFile {
+        final long id;
+        final int code;
+        final String text, event;
+        boolean started;
+        ChatFile(long id, int code, String text) {
+            this.id = id; this.code = code; this.text = text;
+            event = text == null ? "aiDocument" : "aiExport";
+        }
+    }
+
+    private void chatFile(JSONObject msg, boolean writing) {
+        long id = requestId(msg);
+        if (id == 0) return;
+        String text = writing ? msg.optString("text", "") : null;
+        if (pendingChat != null || (writing && (text.isEmpty() || text.length() > 500000))) {
+            send(writing ? "aiExport" : "aiDocument", "request", id, "error",
+                    pendingChat != null ? "上一个文件还在处理" : "请分段复制较长的对话");
+            return;
+        }
+        ChatFile job = pendingChat = new ChatFile(id, pickerCode(), text);
+        try {
+            Intent pick = new Intent(writing ? Intent.ACTION_CREATE_DOCUMENT : Intent.ACTION_OPEN_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_LOCAL_ONLY, true);
+            if (writing) pick.setType("text/markdown").putExtra(Intent.EXTRA_TITLE,"PawPrint-" + id + ".md")
+                    .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            else pick.setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"text/*", "application/json", "application/xml"})
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivityForResult(pick, job.code);
+        } catch (RuntimeException e) { chatFileReply(job, "", "", "打不开系统文件选择器"); }
+    }
+
+    private void chatFileReply(ChatFile job, String name, String text, String error) {
+        runOnUiThread(() -> {
+            if (pendingChat != job || destroyed) return;
+            pendingChat = null;
+            send(job.event, "request", job.id, "name", name, "text", text, "error", error);
+        });
+    }
+
+    private void transferChat(ChatFile job, Uri uri) {
+        if (pendingChat != job) return;
+        try {
+            if (!ContentResolver.SCHEME_CONTENT.equals(uri.getScheme())) throw new IOException();
+            if (job.text != null) {
+                try (OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
+                    if (out == null) throw new IOException();
+                    out.write(job.text.getBytes(StandardCharsets.UTF_8));
+                }
+                chatFileReply(job, "", "", "");
+                return;
+            }
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            try (InputStream in = getContentResolver().openInputStream(uri)) {
+                if (in == null) throw new IOException();
+                int n; byte[] buffer = new byte[8192];
+                while ((n = in.read(buffer)) >= 0) {
+                    if (n == 0 || bytes.size() + n > 256 * 1024) throw new IOException();
+                    bytes.write(buffer, 0, n);
+                }
+            }
+            String text = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes.toByteArray())).toString();
+            if (text.isEmpty() || text.indexOf('\0') >= 0) throw new IOException();
+            chatFileReply(job, displayName(uri), text, "");
+        } catch (IOException | RuntimeException | OutOfMemoryError e) {
+            chatFileReply(job, "", "", job.text == null ? "请选择不超过 256 KiB 的 UTF-8 文本文件" : "对话保存失败，请检查存储空间");
+        }
+    }
+
     private static final class PhotoRequest {
         final int code;
         final long id;
@@ -548,7 +689,7 @@ public final class MainActivity extends Activity {
             this.code = code;
             this.id = id;
             this.event = event;
-            this.artwork = "artwork".equals(event);
+            this.artwork = "artwork".equals(event) || "aiPicture".equals(event);
         }
     }
 
@@ -584,6 +725,15 @@ public final class MainActivity extends Activity {
     @Override protected void onActivityResult(int code, int result, Intent data) {
         super.onActivityResult(code, result, data);
         if (code == AppUpdates.SOURCES) { updates.permissionReturned(); return; }
+        ChatFile chat = pendingChat;
+        if (chat != null && chat.code == code) {
+            if (destroyed || chat.started) return;
+            chat.started = true;
+            Uri file = data == null ? null : data.getData();
+            if (result != RESULT_OK || file == null) chatFileReply(chat, "", "", "已取消文件选择");
+            else templateIO.execute(() -> transferChat(chat, file));
+            return;
+        }
         TemplateRequest template = pendingTemplate;
         if (template != null && code == template.code) {
             if (destroyed || !template.waiting) return;
@@ -625,7 +775,7 @@ public final class MainActivity extends Activity {
                     runOnUiThread(() -> send("notice", "message", "日志写入失败，请选择其他位置"));
                     return;
                 }
-                runOnUiThread(() -> send("notice", "message", "打印日志已保存为 TXT"));
+                runOnUiThread(() -> send("notice", "message", "诊断日志已保存为 TXT"));
             });
             return;
         }
@@ -647,6 +797,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        log("[应用] 前台");ubuntu.foreground = true;
         updates.foreground = true;
         ai.foreground = true;
         printer.foreground(true);
@@ -654,6 +805,8 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onPause() {
+        log("[应用] 后台");ubuntu.foreground = false;
+        if(pageLoaded) send("ubuntuPause");
         updates.foreground = false;
         ai.foreground = false;
         printer.foreground(false);
@@ -676,8 +829,10 @@ public final class MainActivity extends Activity {
         log("[结束] 关闭应用会话，打印任务在途=" + printer.busy());
         destroyed = true;
         pendingPhoto = null;
+        pendingChat = null;
         pendingTemplate = null;
         templateIO.shutdown();
+        ubuntu.close();
         updates.close();
         ai.close();
         printer.dispose();

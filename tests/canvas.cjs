@@ -51,6 +51,7 @@ async function updates(browser) {
   await event({type:'updates',request:first.request,error:true,message:'离线'});
   assert.ok(await p.isHidden('#toast'));assert.ok(await p.isHidden('#backdrop'));
   for(const t of ['styles','print','shelf','settings']) await tab(t);
+  await click('#toAbout');
   assert.equal(await checks(),1);assert.equal(await last('print'),undefined);
   assert.match(await p.innerText('.about'),/相安[\s\S]*3199912548@qq\.com/);
   assert.equal(await p.innerText('#repo'),'https://github.com/xiangan666/pawprint-p1');
@@ -75,12 +76,19 @@ async function updates(browser) {
   for(const phase of ['verifying','permission']) {await progress(request,phase,'处理中',100);assert.ok(await p.isDisabled('#updateNow'));}
   await progress(request,'ready','授权成功');assert.equal(await last('installUpdate'),undefined);await click('#updateNow');
   assert.deepEqual(await last('installUpdate'),{action:'installUpdate',request});
-  await progress(request,'handedOff','等待系统确认');assert.ok(await p.isDisabled('#updateNow'));await click('#close');
+  await progress(request,'handedOff','等待系统确认');assert.ok(await p.isEnabled('#updateNow'));
+  assert.match(await p.innerText('#releaseStatus'),/浏览器.*请勿卸载/);
+  assert.equal((await last('downloadUpdate')).request,request); // never retry automatically
+  await click('#updateNow');const again=await last('downloadUpdate');
+  assert.ok(again.request>request);assert.equal(again.check,second.request);
+  await progress(request,'error','过期');assert.ok(await p.isDisabled('#updateNow'));
+  await progress(again.request,'handedOff','等待系统确认');await click('#close');
+  assert.equal((await last('cancelUpdate')).request,download.request);
   await click('#checkUpdates');await event({...offer,request:(await last('checkUpdates')).request,available:false});
   assert.ok(await p.isDisabled('#updateNow'));await click('#updateBrowser');assert.deepEqual(await last('openVersions'),{action:'openVersions'});
   await click('#dismissUpdate');await click('#repo');assert.deepEqual(await last('openRepo'),{action:'openRepo'});
   await click('#autoUpdates');await p.reload();await start(p);assert.equal(await checks(),0);
-  await tab('settings');assert.ok(!await p.isChecked('#autoUpdates'));
+  await tab('settings');await click('#toAbout');assert.ok(!await p.isChecked('#autoUpdates'));
   await click('#checkUpdates');assert.equal(await checks(),1);
   await click('#autoUpdates');
   for(let i=0;i<2;i++) {await p.reload();await start(p);assert.equal(await checks(),1);}

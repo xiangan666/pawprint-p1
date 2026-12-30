@@ -41,7 +41,8 @@ async function run(browser) {
     }),ids);
     assert.deepEqual(missing,[],`offscreen/covered at ${JSON.stringify(page.viewportSize())}: ${missing}`);
   };
-  const open=()=>click('aiFloat');
+  const studio=async()=>{if(await page.getAttribute('#aiStudio','aria-pressed')==='false') await click('aiStudio');};
+  const open=async()=>{await click('aiFloat');await studio();};
   const save=async()=>{await tap('save');await click('saveConfirm');};
   const load=async()=>{await page.goto(url);await tap('opening');assert(await visible('printPage'));assert.equal(await printCount(),0);};
   await load();
@@ -53,6 +54,7 @@ async function run(browser) {
   await page.mouse.move(rect.x+19,rect.y+22);await page.mouse.down();await page.mouse.move(42,233,{steps:7});await page.mouse.up();
   assert(!(await visible('aiPanel')));assert((await page.locator('#aiFloat').boundingBox()).x<60);
   await open();await shots('chat');
+  assert(!await page.isChecked('#aiDirect'));await tap('aiDirect');
   const original=await read(()=>modelConfig),previous=await last('aiConfig');
   const configure=async (opts,button='aiConfigure')=>{
     await page.evaluate(opts=>{window.modelConfig=opts;window.holdConfig=false;},{...original,...opts});
@@ -101,13 +103,14 @@ async function run(browser) {
   await page.setViewportSize({width:360,height:740});
   const first=await ask('给手冲咖啡豆设计一张标签');
   assert.equal(first.model,'视觉助手');assert.equal(first.endpoint,original.endpoint);assert(await page.isDisabled('#aiConfigure'));
-  assert.deepEqual(Object.keys(first).sort(),['action','endpoint','images','model','request','system','text']);
+  assert.deepEqual(Object.keys(first).sort(),['action','endpoint','images','model','profile','request','scope','stream','summary','system','text']);
+  assert.equal(first.scope,'studio');assert.equal(first.profile,original.profile||'');
   await reply({message:'可以把产地放在第一行，用粗体突出「耶加雪菲」。第二行写烘焙日期，右下角留一颗手绘咖啡豆。\n\n这张标签要贴在罐子还是袋子上？'},first);
   assert(await page.isEnabled('#aiConfigure'));await configure({});
   assert.equal(first.images.length,0);assert.equal(JSON.parse(first.text).boards.length,1);
   const delayed=await ask('贴在玻璃罐上，想要简约一点。');assert.equal(JSON.parse(delayed.text).history.length,2);
   await shots('chat-waiting');assert.equal(await page.locator('#aiSend').getAttribute('aria-label'),'取消');
-  await click('aiNew');assert.equal((await last('aiCancel')).request,delayed.request);
+  await click('aiNew');assert.equal((await last('aiCancel')).request,delayed.request);await studio();
   await reply({action:{op:'new'}},delayed);assert.equal(await val('boardCount'),'1');
   const fresh=await ask('画一枚小花印章');assert.deepEqual(JSON.parse(fresh.text).history,[]);await reply({message:'你想要几片花瓣？'},fresh);
   await click('aiHistory');await shots('history');await page.fill('#aiSearch','烘焙日期');assert.equal(await page.locator('.thread').count(),1);
@@ -122,10 +125,11 @@ async function run(browser) {
   const drawing={ops:[{op:'add',board:'b1',as:'leaf',kind:'pen',props:{x:20,y:20,w:80,h:80,stroke:4,points:[0,1000,100,500,900,0,1000,500,0,1000]}},
     {op:'add',board:'b1',as:'stem',kind:'pen',props:{x:20,y:22,w:65,h:80,stroke:3,points:[0,1000,900,0]}},
     {op:'group',board:'b1',ids:['leaf','stem']}],collect:{board:'b1',name:'叶子',ids:['leaf','stem']}};
+  assert(!await page.isChecked('#aiDirect'));await tap('aiDirect');
   await read(()=>window.fail='myparts');await ask('绘制叶子并加入元素库');await reply(drawing);assert.match(await val('aiFeedback'),/写入失败/);
   await read(()=>window.fail='');const safe=await ask('绘制叶子并加入元素库');assert.deepEqual(JSON.parse(safe.text).boards[0].items,[]);
   await reply(drawing);assert.equal(await val('aiFeedback'),'');assert(await visible('aiUndo'));assert.equal((await db()).cfg.design.items.length,0);
-  assert.equal(await read(()=>JSON.parse(localStorage.myparts)[0].design.items.length),2);
+  assert.equal(await read(()=>JSON.parse(localStorage.myparts).items[0].design.items.length),2);
   await page.locator('#aiOptions summary').click();await click('aiImages');
   const snapshot=await read(()=>document.querySelector('#aiTiles canvas').toDataURL());
   const look=await ask('复查');assert.equal(look.images[0].png,snapshot);assert.equal(JSON.parse(look.text).boards[0].items[0].pointCount,5);
@@ -139,7 +143,8 @@ async function run(browser) {
   await act('control',{value:'print'},'打印一张');assert(await visible('confirm'));assert.equal(await printCount(),0);
   await click('cancel');await reply({action:{op:'control',value:'print'}});assert(!(await visible('confirm')));assert.equal(await printCount(),0);
   await tab('edit');
-  await open();await act('rename',{board:'b1',value:'原稿'});await act('new');
+  await open();assert(!await page.isChecked('#aiDirect'));assert(!await page.isChecked('#aiImages'));
+  await tap('aiDirect');await tap('aiImages');await act('rename',{board:'b1',value:'原稿'});await act('new');
   await act('resize',{w:40,h:25});await act('settings',{speed:2,density:9});
   const addTitle=async name=>{const msg=await ask('新标题');const id=JSON.parse(msg.text).boards[0].id;await reply({ops:[{op:'add',board:id,kind:'text',props:{value:name}}]});assert.equal(await val('aiFeedback'),'');return id;};
   const second=await addTitle('第2张');await act('new');await act('resize',{w:30,h:20});
@@ -254,7 +259,7 @@ async function run(browser) {
   await open();await act('deleteTemplate',{value:'我的套装'},'删除模板我的套装');
   assert(await visible('confirm'));await click('cancel');assert.deepEqual(await db(),savedSet);
   await open();await act('deletePart',{value:'叶子'},'删除元素库里的叶子');await click('yes');
-  assert.equal(JSON.parse((await stores())[1]).length,1);
+  assert.equal(JSON.parse((await stores())[1]).items.length,1);
   const beforeFailure=await stores();assert(beforeFailure.every(Boolean));
   await read(()=>sessionStorage.unreadable='aichats,myparts');await load();await open();
   assert.match(await val('aiMessages'),/读取失败/);await ask('临时会话');await reply({message:'未写入本机'});
@@ -262,7 +267,7 @@ async function run(browser) {
   assert.deepEqual(await stores(),beforeFailure);await read(()=>sessionStorage.removeItem('unreadable'));
   // Simulate the single-canvas v1.3.0 root and an existing, indexed shelf. No phone files are involved.
   const old=await read(()=>{
-    const {boards,printId,...root}=JSON.parse(localStorage.root);
+    const {boards,printId,build,...root}=JSON.parse(localStorage.root);root.shelf=1;
     root.cfg=boards.find(b=>b.cfg.design.items.length&&b.cfg.w===40).cfg;
     root.profiles={'48x30':{x:44,y:0,pw:320,ph:240}};root.autoUpdates=false;
     localStorage.root=JSON.stringify(root);return root;
@@ -271,7 +276,8 @@ async function run(browser) {
   assert.equal(upgraded.printId,'b1');assert.equal(upgraded.boards.length,1);assert.equal(upgraded.boards[0].id,'b1');
   assert.deepEqual(upgraded.boards[0].cfg,old.cfg);assert.deepEqual(upgraded.cfg,old.cfg);
   assert.deepEqual(upgraded.indices,old.indices);assert.deepEqual(upgraded.profiles,old.profiles);assert.equal(upgraded.autoUpdates,false);
-  assert.deepEqual(await stores(),beforeFailure);assert.equal(await printCount(),0);assert.deepEqual(errors,[]);
+  // Migration reserializes keys; compare all fields including memory and message metadata.
+  assert.deepEqual((await stores()).map(JSON.parse),beforeFailure.map(JSON.parse));assert.equal(await printCount(),0);assert.deepEqual(errors,[]);
   console.log('Confirmation for permanent deletion, failed-read protection, v1.3.0 canvas, library and calibration migration: OK');
 }
 (async()=>{const browser=await chromium.launch({args:['--no-sandbox']});try {await run(browser);} finally {await browser.close();}})().catch(e=>{console.error(e);process.exitCode=1;});

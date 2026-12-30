@@ -437,7 +437,7 @@
     function resume(cfg) {
       light=cfg.light;sizeView();render();
     }
-    return {open,pause,resume,back,artwork,insertParts,pick,
+    return {open,pause,resume,back,artwork,insertParts,pick,selectedIndices:()=>ids().slice(),
       selection:()=>ids().sort((a,b)=>a-b).map(i=>({...doc.items[i]})),
       selectLayer:i=>select(i),mode};
   };

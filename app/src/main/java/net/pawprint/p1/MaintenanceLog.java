@@ -19,12 +19,47 @@ final class MaintenanceLog {
     private static final Object LOCK = new Object();
     private static final Pattern ADDRESS = Pattern.compile("(?i)(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}");
     private static final Pattern UNIT = Pattern.compile("(?i)P1[-_ ]+[a-z0-9]{5,}");
+    private static final Pattern PRIVATE = Pattern.compile("(?i)(?:(?:https?|content|file)://|sk-|bearer\\s+|(?:api[-_]?key|authorization|password|token)\\s*[:=]\\s*)[^\\s]+|[\\w.+-]+@[\\w.-]+\\.[A-Za-z]{2,}");
     private final File directory;
     private final long start = System.nanoTime();
     private final SimpleDateFormat clock = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS Z", Locale.ROOT);
     private boolean writeFailed;
 
     MaintenanceLog(File dir) { directory = dir; }
+    static String record(String name) {
+        if (name != null && name.matches("root|upgrading|aiprefs|aichats|myparts")) return name;
+        return "document";
+    }
+
+    // Never accept arbitrary strings from the WebView, including exception messages.
+    static String event(String code, long number) {
+        if (code == null || code.length() > 32) return null;
+        String group;
+        switch (code) {
+            case "START_READY": case "UPGRADE_STEP": case "UPGRADE_ERROR": case "UPGRADE_ROLLBACK": case "ROLLBACK_ERROR": group="迁移";break;
+            case "JS_ERROR": case "PROMISE_ERROR": case "TAB": case "SETTINGS": group="界面";break;
+            case "SAVE": case "SAVE_ERROR": case "LOAD_ERROR": case "DRAFT": case "APPLY": case "PLAN_ERROR": case "UNDO": group="画布";break;
+            case "CHAT_SAVE_ERROR": case "PREF_ERROR": case "CHAT_READ_ERROR": case "MEMORY": case "INPUT_ERROR": case "SYSTEM": group="AI";break;
+            case "GAP_ERROR": case "CAL_ERROR": case "CAL_APPLY": case "GAP_APPLY": group="校准";break;
+            case "WORKSPACE": case "AGENT_STEP": case "AGENT_ERROR": case "AGENT_STOP": group="Ubuntu";break;
+            default: return null;
+        }
+        return "["+group+"] "+code+" #"+number;
+    }
+
+    static String outcome(String type, Object... fields) {
+        if (!type.matches("aiDocument|aiPicture|aiExport|templateFile|artwork|gapPhoto|calibrationPhoto|result|error|aiConfig|aiReply|updates")) return null;
+        long id=0;boolean failed="error".equals(type);
+        for (int i=0; i+1<fields.length; i+=2) {
+            Object key=fields[i], value=fields[i+1];
+            if ("request".equals(key) && value instanceof Number) id=((Number)value).longValue();
+            if ("error".equals(key)) failed|=Boolean.TRUE.equals(value) || (value instanceof String && !((String)value).isEmpty());
+            if ("ok".equals(key)) failed|=Boolean.FALSE.equals(value);
+        }
+        String area=type.equals("updates")?"更新":type.equals("aiConfig")||type.equals("aiReply")?"AI":
+                type.equals("result")||type.equals("error")?"设备":"文件";
+        return "["+area+"] "+type+" #"+id+(failed?" ERROR":" OK");
+    }
     private File file(int part) { return new File(directory, "events-" + part + ".txt"); }
 
     static String version(String text) {
@@ -47,7 +82,7 @@ final class MaintenanceLog {
     }
 
     String line(String facts) {
-        String safe = UNIT.matcher(ADDRESS.matcher(facts).replaceAll("[地址已隐藏]")).replaceAll("[设备已隐藏]")
+        String safe = UNIT.matcher(ADDRESS.matcher(PRIVATE.matcher(facts).replaceAll("[已隐藏]")).replaceAll("[地址已隐藏]")).replaceAll("[设备已隐藏]")
                 .replaceAll("[\\p{Cntrl}]+", " ");
         String stamp;
         synchronized (clock) { stamp = clock.format(new Date()); }
@@ -95,8 +130,10 @@ final class MaintenanceLog {
     }
 
     void writeReport(OutputStream out, String profile) throws IOException {
-        String text = profile + "\n本机打印日志 · 时间含时区 · +ms 为本次应用会话用时\n"
-                + "蓝牙断开不等于已判明设备关机原因。未记录标签内容及设备标识。\n\n" + read();
+        String text = profile + "\n本机诊断日志 · 时间含时区 · +ms 为当次启动后的用时 · # 为操作编号或阶段值\n"
+                + "导出于 " + new SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z", Locale.ROOT).format(new Date()) + " · 最多保留约 384 KiB\n"
+                + "ERROR/异常/失败：优先按时间和请求编号追溯。handedOff 仅表示已交给安装器。\n"
+                + "不记录密钥、提示词、聊天正文、查询词、附件内容、终端命令及输出、设备地址。\n\n" + read();
         out.write(text.getBytes(StandardCharsets.UTF_8));
     }
 

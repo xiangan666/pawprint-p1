@@ -36,8 +36,8 @@
     try {
       const raw=file.get();
       if(raw) {
-        const data=JSON.parse(raw);
-        check(Array.isArray(data)&&data.length<=100);
+        const record=JSON.parse(raw),data=record.items;
+        check(record.format===2&&Array.isArray(data)&&data.length<=100);
         list=data.map(({name,design})=>{
           const clean=D.restore(design);check(valid(name)&&clean?.items.length);return {name,design:clean};
         });
@@ -45,7 +45,7 @@
     } catch {blocked=true;}
     function write(next) {
       check(!blocked,'元素库读取失败，已暂停写入');check(next.length<=100,'元素库已满（100 份）');
-      const text=JSON.stringify(next);check(PawPortable.bytes(text)<=12*1024*1024,'元素库超过 12 MiB');
+      const text=JSON.stringify({format:2,items:next});check(PawPortable.bytes(text)<=12*1024*1024,'元素库超过 12 MiB');
       file.set(text);list=next;
     }
     function save({name,design}) {
@@ -243,6 +243,7 @@ new/paste 无参数；select/duplicate/copy/remove 指定 board；rename 给 boa
       }
       if(v==='batteryRefresh') check(status==='ready','请先连接 P1');
       go(controls[first]);
+      if(controls[first]==='settings') env.settingsFor(first);
       const click=id=>{const el=$(id);check(el&&!el.disabled&&!el.hidden,'该操作当前不可用');el.click();};
       click(first);if(first!==v) click(v);
       return '已调用：'+($(v).getAttribute('aria-label')||$(v).textContent.trim()||v);

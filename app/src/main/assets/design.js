@@ -77,15 +77,14 @@
     }
     return fit(e,d);
   }
-  function restore(raw,legacy={}) {
-    if(!raw||![1,2].includes(raw.v)||![raw.w,raw.h].every(Number.isInteger)||raw.w<30||raw.w>48||raw.h<20||raw.h>60||
+  function restore(raw) {
+    if(!raw||raw.v!==2||![raw.w,raw.h].every(Number.isInteger)||raw.w<30||raw.w>48||raw.h<20||raw.h>60||
       !Array.isArray(raw.items)||raw.items.length>limit) return null;
     const d=blank(raw.w,raw.h);
     const seen=new Map();
     try {
       for(let e of raw.items) {
         if(!e||!pick(kinds,e.kind,null)||![e.x,e.y,e.w,e.h].every(Number.isFinite)) return null;
-        if(raw.v===1&&e.bind) e={...e,...oldField(e.bind,legacy)};
         const item=element(d,e.kind,e);
         if(item.bind) {
           if(seen.has(item.bind)) item.value=seen.get(item.bind);
@@ -101,9 +100,7 @@
     } catch (_) { return null; }
     return d;
   }
-  // The old record format is read here only. Its captions are editable text,
-  // and only codes that actually used the printed number share that value.
-  function oldField(key,data) {
+  function stockField(key,data) {
     const field=k=>String(data[k]??'').trim();
     if(key==='code'&&!field(key)) key='number';
     const value=key==='summary'?['dept','owner','place'].map(field).filter(Boolean).join('  /  '):field(key);
@@ -114,7 +111,7 @@
     const add=(kind,props)=>d.items.push(element(d,kind,props));
     const data=Object.fromEntries(Object.entries(label).map(([k,v])=>[k,String(v).trim()]));
     PawLabel.layout(template,W,H,1,data,{
-      field:bind=>oldField(bind,data),
+      field:bind=>stockField(bind,data),
       frame:(m,radius)=>add('rect',{x:m-2,y:m-2,w:W-2*m+4,h:H-2*m+4,radius,style:'band'}),
       icon:(icon,x,y,size)=>add('icon',{icon,x,y,w:size,h:size}),
       line:(x,y,r,b)=>add('line',y===b?{x,y:y-2,w:r-x,h:4,style:'band'}:{x:x-2,y,w:4,h:b-y,turn:1}),
@@ -126,9 +123,9 @@
       qrAt:(x,y,s)=>{
         // Leave room for rounded divider / frame pixels after calibration.
         const inset=template==='grid'?2:0;
-        add('qr',{...oldField('code',data),x:x+inset,y:y+inset,w:s-2*inset,h:s-2*inset});
+        add('qr',{...stockField('code',data),x:x+inset,y:y+inset,w:s-2*inset,h:s-2*inset});
       },
-      barAt:(x,y,w,h)=>add('bar',{...oldField('number',data),x,y,w,h})
+      barAt:(x,y,w,h)=>add('bar',{...stockField('number',data),x,y,w,h})
     });
     return d;
   }
@@ -189,5 +186,5 @@
     if(e.kind==='line'&&e.arrow) return '箭头';
     return kinds[e.kind]+(e.bind?' · '+e.bind:'');
   }
-  window.PawDesign={limit,fields,kinds,clamp,blank,copy,fit,resize,element,restore,fromStock,resolve,describe,update,nextName,advance,groupId,bounds,scaleGroup};
+  window.PawDesign={limit,fields,kinds,clamp,blank,copy,fit,resize,element,restore,stockField,fromStock,resolve,describe,update,nextName,advance,groupId,bounds,scaleGroup};
 })();

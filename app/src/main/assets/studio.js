@@ -1,4 +1,4 @@
-(() => {
+PawUpgrade.start(() => {
   'use strict';
   const $ = id => document.getElementById(id);
   const all = selector => [...document.querySelectorAll(selector)];
@@ -6,7 +6,6 @@
   const cal=window.PawCalibration;
   const D=window.PawDesign,shelf=PawShelf(native);
   const post = (action, extra={}) => native && native.post(JSON.stringify({action,...extra}));
-  const {sample,classic:templates}=PawPresets;
   const recommended = {qualityVersion:1,light:false,density:8,speed:1,standardDensity:8,standardSpeed:1,lightDensity:6,lightSpeed:1};
   const defaults = {...recommended,gap100:300,shiftDots:0,contentScale:1,offsetX:0,offsetY:0,alignedWith:''};
   const presets = [[48,30],[40,30],[40,25],[30,20],[48,40],[40,40]];
@@ -27,56 +26,14 @@
     $('toast').hidden=false;
     toastId=setTimeout(()=>{$('toast').hidden=true;},message.length>18?4400:2400);
   }
-  function quality(c) {
-    // Older builds left the light cap in place when switching to standard.
-    // Migrate the old 6/1 combination just once, never a later user choice.
-    if (!c.qualityVersion && c.density===6 && c.speed===1 && typeof c.light==='boolean') return {...recommended};
-    // The first release had no mode switch and could store maximum darkness.
-    const light=c.light===true || (c.light===undefined && c.density!==undefined);
-    const density=Math.min(range(c.density,1,15,light?6:8),light?6:15),speed=range(c.speed,1,5,1);
-    return {qualityVersion:1,light,density,speed,
-      standardDensity:light?range(c.standardDensity,1,15,8):density,standardSpeed:light?range(c.standardSpeed,1,5,1):speed,
-      lightDensity:light?density:range(c.lightDensity,1,6,6),lightSpeed:light?speed:range(c.lightSpeed,1,5,1)};
+  function config(c) {
+    if(!c) return {...defaults,w:48,h:30,template:'custom',design:D.blank(48,30),designId:'',recordId:'',loose:false};
+    return {...c,template:'custom',design:D.restore(c.design)};
   }
-  function config(c={},legacy) {
-    const w=range(c.w,30,48,48),h=range(c.h,20,60,30);
-    const classic=Object.keys(templates).includes(c.template)?c.template:'cat';
-    const title=c.templateTitles?.[c.template]??legacy?.title??sample.title;
-    const data={...legacy,title};
-    let design=D.restore(c.design,data);
-    if(!design&&legacy) {
-      design=D.fromStock(classic,w,h,data);
-      // Keep previously non-printed information as hidden, editable layers.
-      const retain=(prefix,value)=>{
-        if(value&&!design.items.some(e=>e.value===value))
-          design.items.push(D.element(design,'text',{value,prefix,hidden:true}));
-      };
-      if(classic==='bar') retain('二维码：',legacy.code);
-      for(const [key,name] of Object.entries(templates)) if(key!==classic) retain(name+'：',c.templateTitles?.[key]);
-    }
-    return {
-      w,h,template:'custom',design:design?D.resize(design,w,h):D.blank(w,h),
-      designId:String(c.designId||'').slice(0,48),recordId:String(c.recordId||'').slice(0,48),loose:!!legacy||!!c.loose,
-      ...quality(c),
-      gap100:range(c.gap100,0,1000,300),shiftDots:range(c.shiftDots,-24,24,0),
-      contentScale:Number.isFinite(c.contentScale) && c.contentScale>=.65 && c.contentScale<=1.35 ? c.contentScale : range(c.contentScale,65,135,100)/100,
-      alignedWith:typeof c.alignedWith==='string'?c.alignedWith:'',
-      offsetX:Number.isFinite(Number(c.offsetX))?Number(c.offsetX):0,
-      offsetY:Number.isFinite(Number(c.offsetY))?Number(c.offsetY):0
-    };
-  }
-  const initial=shelf.read(),migrated=initial.shelf===1;
-  if(initial.readFailed) $('storeWarning').textContent='标签库读取失败，已暂停写入以保护旧数据。可先导出当前画布。';
-  let designs=migrated?initial.designs:[],autoUpdates=initial.autoUpdates!==false;
-  const seen=new Set();
-  if(!migrated&&Array.isArray(initial.designs)) for(const entry of initial.designs) {
-    if(typeof entry?.id!=='string'||!entry.id||seen.has(entry.id)) continue;
-    const design=entry.pages?null:D.restore(entry.design,{...initial.label,title:entry.title??initial.label?.title});
-    if(!entry.pages&&!design) continue;
-    seen.add(entry.id);
-    designs.push({id:entry.id,name:String(entry.name||'未命名').slice(0,30),...(entry.pages?{pages:entry.pages}:{design})});
-  }
-  let cfg=config(initial.cfg||{},initial.label);
+  const initial=shelf.read();
+  if(initial.readFailed) {pawLog('LOAD_ERROR');$('storeWarning').textContent='标签库读取失败，已暂停写入以保护旧数据。可先导出当前画布。';}
+  let designs=initial.designs||[],autoUpdates=initial.autoUpdates!==false;
+  let cfg=config(initial.cfg);
   const stock=(c=cfg)=>`${c.w}x${c.h}`;
   const profiles=Object.create(null);
   for (const [key,p] of Object.entries(initial.profiles||{})) {
@@ -105,23 +62,21 @@
     if (cfg.alignedWith!==fingerprint(p)) cfg=centered(cfg,p);
   }
   alignStock();
-  let saved=migrated?initial.saved:(Array.isArray(initial.saved)?initial.saved:[]).filter(e=>e?.cfg&&(e.label||e.cfg.design))
-    .map((e,i)=>({id:e.id||'saved'+i,name:String(e.name||e.label?.name||e.label?.number||'旧版标签').slice(0,30),
-      cfg:{...config(e.cfg,e.label),designId:'',recordId:'',loose:false}}));
+  let saved=initial.saved||[];
   function store(transaction=false,data=boards.settingsState()) {
     try {
       ({designs,saved}=shelf.save({...data,saved,profiles,designs,autoUpdates}));
-      boards.accept(data);$('storeWarning').hidden=true;
+      boards.accept(data);$('storeWarning').hidden=true;pawLog('SAVE',data.boards.length);
       return true;
     } catch (error) {
-      if(!transaction) $('storeWarning').hidden=false;
+      pawLog('SAVE_ERROR');if(!transaction) $('storeWarning').hidden=false;
       toast(error instanceof RangeError||error.name==='QuotaExceededError'?'本机写入失败，请检查剩余存储空间':'本机保存失败，请先导出模板');
       return false;
     }
   }
   function changed(design) {
     cfg={...cfg,design,loose:true};
-    boards.touch();
+    if(!boards.pending()) pawLog('DRAFT');boards.touch();
   }
   document.addEventListener('focusin',e=>document.body.classList.toggle('typing',e.target.matches('textarea,input:not([type=checkbox],[type=range])')));
   document.addEventListener('focusout',()=>document.body.classList.remove('typing'));
@@ -178,10 +133,12 @@
   $('close').onclick=$('cancel').onclick=closeSheet;
   $('backdrop').onclick=e=>{ if (e.target===$('backdrop')) closeSheet(); };
   window.pawBack=()=>{
+    if(ai.linux.back()) return true;
     if(!opening.hidden) {skipIntro();return true;}
     if(sheet==='aiPanel'&&ai.back()) return true;
     if (sheet) { closeSheet(); return true; }
     if(tab==='edit'&&designer.back()) return true;
+    if(tab==='settings'&&$('settingsHome').hidden) {section();return true;}
     if(tab!=='print') {changeTab('print');return true;}
     if(boards.pending()) {
       confirmAction('有未保存的画布','放弃本次编辑并恢复上次保存的版本？','放弃修改',()=>{boards.discard();paint();},()=>changeTab('edit'));
@@ -226,6 +183,7 @@
       cfg=next;alignStock();designer.open(cfg);copies=1;counts();settings();paint();
     }});
   const ai=PawAiPanel({boards,make,icon,render:renderBoard,showSheet,closeSheet,post,toast,native,designer,changeTab,confirmAction,
+    settingsFor:id=>section($(id)?.closest('.settings-body>section')?.id),
     gallery:()=>gallery,candidates,connect:connectCandidate,print:()=>queue.check(true),
     range:()=>queue.range(),setRange:value=>queue.setRange(value),batchExport:aiBatchExport,
     get:()=>({cfg,designs,saved,tab,status,copies,autoUpdates,sending,
@@ -264,12 +222,26 @@
   $('printBoard').addEventListener('change',paint);
   $('printEdit').onclick=()=>{if(!boards.select(boards.printed().id)) return toast('这张画布待删除，可在管理画布中放弃修改');changeTab('edit');};
   $('draftNotice').onclick=()=>changeTab('edit');
+  function dockAssistant(docked) {
+    const b=$('aiFloat'),anchor=$(docked?'settingsPreview':'backdrop');
+    if(b.nextElementSibling!==anchor) anchor.before(b);
+  }
+  function section(id='settingsHome') {
+    const entries=all('[data-section]'),button=entries.find(b=>b.dataset.section===id);
+    for(const el of all('.settings-body>*')) el.hidden=el.id!==id;
+    dockAssistant(tab==='settings');
+    $('settingsBack').hidden=!button;$('settingsTitle').textContent=button?.querySelector('span').firstChild.nodeValue||'设置';
+    document.querySelector('.settings-body').scrollTop=0;pawLog('SETTINGS',entries.indexOf(button)+1);
+    if(id==='linuxPage') ai.linux.status();
+  }
+  for(const b of all('[data-section]')) b.onclick=()=>section(b.dataset.section);
+  $('settingsBack').onclick=()=>section();
   function changeTab(next) {
     if(sheet==='gapPanel' && next!==tab) closeSheet();
     if(next!=='edit'&&tab==='edit') designer.pause();
     if(tab==='styles'&&next!==tab) exchange.leave();
-    tab=next;
-    $('editActions').hidden=tab!=='edit';
+    tab=next;pawLog('TAB',all('[data-tab]').findIndex(el=>el.dataset.tab===next));
+    $('editActions').hidden=tab!=='edit';dockAssistant(false);
     all('[data-page]').forEach(el=>el.hidden=el.dataset.page!==tab);
     all('[data-tab]').forEach(btn=>{
       if(btn.dataset.tab===tab) btn.setAttribute('aria-current','page');else btn.removeAttribute('aria-current');
@@ -278,9 +250,9 @@
     if(tab==='styles') thumbnails();
     if(tab==='print') paint();
     if(tab==='shelf') listRecords();
-    if(tab==='settings') { settings();paint(); }
+    if(tab==='settings') { section();settings();paint(); }
   }
-  all('[data-tab]').forEach(btn=>{btn.onclick=()=>{if(tab!==btn.dataset.tab) changeTab(btn.dataset.tab);};});
+  all('[data-tab]').forEach(btn=>{btn.onclick=()=>{if(tab!==btn.dataset.tab) changeTab(btn.dataset.tab);else if(tab==='settings') section();};});
   $('printOptions').onclick=()=>changeTab('settings');
   $('settingsPreview').onclick=()=>changeTab('print');
   // Never discard the current document when switching or managing the library fails.
@@ -511,6 +483,8 @@
   function settings() {
     $('light').checked=cfg.light;
     $('qualitySummary').textContent=`${cfg.light?'轻印':'标准'} · 浓度 ${cfg.density} / 速度 ${cfg.speed}`;
+    $('qualityHint').textContent=$('qualitySummary').textContent;
+    $('paperHint').textContent=`${cfg.w}×${cfg.h} mm · 间隙 ${cfg.gap100/100} mm${profile()?' · 已校准':''}`;
     $('density').max=cfg.light?'6':'15';
     for (const k of ['density','speed']) $(k).value=String(cfg[k]);
     gapPanel.refresh();
@@ -770,7 +744,7 @@
       if(old) profiles[key]=old; else delete profiles[key];
       cfg=previous; return;
     }
-    settings(); paint(); closeSheet(); window.scrollTo(0,0); toast(message);
+    pawLog('CAL_APPLY');settings(); paint(); closeSheet(); window.scrollTo(0,0); toast(message);
     return true;
   }
   $('calApply').onclick=()=>{
@@ -789,18 +763,28 @@
     $('receipt').textContent=text||'';
     $('lastJob').hidden=!text;
   }
+  let logData='';
+  function filterLog() {
+    const area=$('logArea').value,q=$('logQuery').value.trim().toLowerCase(),bad=$('logErrors').checked;
+    const rows=logData.split('\n').filter(s=>s&&(!area||s.includes('['+area)||area==='打印'&&/回执|SDK|任务|出纸/.test(s)||area==='校准'&&s.includes('位置校准'))&&(!q||s.toLowerCase().includes(q))&&(!bad||/异常|失败|错误|超时|ERROR|TIMEOUT|failed|Exception|HTTP=[45]\d\d/i.test(s)));
+    const text=rows.join('\n'),start=Math.max(0,text.length-16000);
+    $('logText').textContent=(start?'…\n':'')+text.slice(start)||(logData?'没有符合的记录。':'暂无记录。');
+    $('logCount').textContent=`匹配 ${rows.length} 条${start?' · 仅预览末尾':''} · 导出包含所有模块`;
+    $('logText').scrollTop=$('logText').scrollHeight;
+  }
+  $('logArea').onchange=$('logErrors').onchange=$('logQuery').oninput=filterLog;
   function openLog() {
     if (sheet==='devices') closeSheet();
-    showSheet('logPanel','打印日志');
-    $('logText').textContent=native?'正在读取…':'在 Android 应用中可查看蓝牙及打印日志。';
+    showSheet('logPanel','诊断日志');logData='';$('logCount').textContent='';
+    $('logText').textContent=native?'正在读取…':'在 Android 应用中可查看诊断日志。';
     for (const key of ['recordLog','refreshLogs','clearLogs','exportLogs']) $(key).disabled=!native;
     post('logs');
   }
-  $('logButton').onclick=$('deviceLog').onclick=openLog;
+  $('toLogs').onclick=$('logButton').onclick=$('deviceLog').onclick=openLog;
   $('refreshLogs').onclick=()=>post('logs');
   $('exportLogs').onclick=()=>post('exportLogs');
   $('recordLog').onchange=()=>post('record',{enabled:$('recordLog').checked});
-  $('clearLogs').onclick=()=>confirmAction('清空打印日志','将删除本机日志和最近一次打印回执，不会删除标签或已导出的文件。','清空',()=>{
+  $('clearLogs').onclick=()=>confirmAction('清空诊断日志','将删除本机日志和最近一次打印回执，不会删除标签或已导出的文件。','清空',()=>{
     post('clearLogs'); openLog();
   },openLog);
   $('probe').onclick=()=>{
@@ -1018,9 +1002,12 @@
     $('releaseProgress').value=percent;
     $('releaseStatus').textContent=phase==='downloading'?`${message} · ${percent}%`:message;
     $('releaseStatus').classList.toggle('problem',phase==='error'||!release.available);
-    $('updateNow').disabled=busy||!release.available||phase==='handedOff';
+    // A successful Intent launch is not a successful install. If Android
+    // returns without updating, let the user start a fresh verified transfer.
+    if(phase==='handedOff') $('releaseStatus').textContent='请在系统界面确认安装。若安装失败，可重试或在浏览器下载后覆盖安装，请勿卸载。';
+    $('updateNow').disabled=busy||!release.available;
     $('updateNow').textContent=({downloading:'下载中…',verifying:'校验中…',permission:'等待授权',ready:'继续安装',
-      launching:'正在打开安装器…',error:'重新下载',handedOff:'已交给系统安装器'})[phase]||'一键更新';
+      launching:'正在打开安装器…',error:'重新下载',handedOff:'重新下载并安装'})[phase]||'一键更新';
     $('updateLater').textContent=transfer?(phase==='downloading'?'取消下载':'取消更新'):'稍后再说';
   }
   function leaveUpdate() {
@@ -1056,7 +1043,8 @@
     if(native) post('openVersions');else window.open($('repo').textContent+'/releases','_blank','noopener');
   };
   window.pawEvent=evt=>{
-    if(evt.type==='aiReply'||evt.type==='aiConfig') return ai.reply(evt);
+    if(evt.type==='ubuntuPause') return ai.linux.pause();
+    if(['ubuntuStatus','ubuntuResult','aiReply','aiConfig','aiDelta','aiPicture','aiDocument','aiExport'].includes(evt.type)) return ai.reply(evt);
     if(evt.type==='updateProgress') return updateProgress(evt);
     if(evt.type==='templateFile') return exchange.reply(evt);
     if(evt.type==='updates') return updateReply(evt);
@@ -1068,9 +1056,8 @@
       analysePhoto('data:image/jpeg;base64,'+evt.jpeg,evt.request);
     } else if (evt.type==='logs' && sheet==='logPanel') {
       $('recordLog').checked=evt.enabled;
-      $('logHelp').textContent=(evt.enabled?'记录中。':'记录已暂停，已有日志保留。')+'仅存本机，最多约 384 KB。不记录画布、二维码和设备标识。';
-      $('logText').textContent=evt.text||'暂无记录。';
-      $('logText').scrollTop=$('logText').scrollHeight;
+      $('logHelp').textContent=(evt.enabled?'记录中。':'记录已暂停，已有日志保留。')+'仅存本机，约 384 KiB。记录操作阶段与耗时，不记录密钥、对话、搜索词、命令、输出和标签内容。';
+      logData=evt.text||'';filterLog();
       $('exportLogs').disabled=!evt.text;
       $('clearLogs').disabled=sending;
     } else if (evt.type==='trace') {
@@ -1184,7 +1171,6 @@
   designer.open(cfg);settings();store();updatePrinter();changeTab('print');post('sync');
   if(autoUpdates&&native) checkUpdates();
   if (native && typeof native.lastTrace==='function') showTrace(native.lastTrace());
-  if (initial.cfg && initial.cfg.light===undefined && initial.cfg.density>6) toast('升级已开启轻印模式，旧标签浓度已调至 6 以内');
   // Do not keep a second copy of the migrated shelf or draft in memory.
   for(const key of Object.keys(initial)) delete initial[key];
-})();
+});

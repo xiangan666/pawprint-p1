@@ -1,6 +1,7 @@
 package net.pawprint.p1;
 
 import android.app.Activity;
+import android.content.ClipData;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
@@ -11,7 +12,6 @@ import android.provider.Settings;
 import java.io.File;
 import java.io.IOException;
 import java.net.SocketTimeoutException;
-import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -37,7 +37,8 @@ final class AppUpdates {
         Transfer(long id, TagUpdates.Release release) { this.id = id; this.release = release; }
     }
 
-    AppUpdates(Activity activity, Events events) { this.activity = activity; this.events = events; }
+    private final java.util.function.Consumer<String> log;
+    AppUpdates(Activity activity, Events events, java.util.function.Consumer<String> log) { this.activity = activity; this.events = events;this.log=log; }
 
     void reset() {
         generation++;
@@ -45,12 +46,7 @@ final class AppUpdates {
         offer = null;
         permission = null;
         if (active != null) cancel(active.id);
-        io.execute(() -> {
-            // A grant may be read by the installer after this Activity has been destroyed.
-            File[] files = UpdateFileProvider.directory(activity).listFiles();
-            long cutoff = System.currentTimeMillis() - 24 * 60 * 60 * 1000L;
-            if (files != null) for (File f : files) if (f.lastModified() < cutoff) f.delete();
-        });
+        io.execute(() -> UpdateFileProvider.files(activity).prune());
     }
 
     void close() {
@@ -73,6 +69,7 @@ final class AppUpdates {
         checking = true;
         offer = null;
         checkId = id;
+        log.accept("[更新] CHECK #"+id);
         io.execute(() -> {
             try {
                 String current = activity.getPackageManager().getPackageInfo(activity.getPackageName(), 0).versionName;
@@ -89,6 +86,7 @@ final class AppUpdates {
                             "available", newer && r.hasAsset());
                 });
             } catch (IOException | PackageManager.NameNotFoundException | RuntimeException e) {
+                log.accept("[更新] ERROR CHECK #"+id+" "+MaintenanceLog.fault(e));
                 activity.runOnUiThread(() -> {
                     if (page != generation) return;
                     checking = false;
@@ -99,6 +97,7 @@ final class AppUpdates {
     }
 
     private void state(long id, String phase, String message, int percent) {
+        if (!phase.equals("downloading") || percent%25==0) log.accept("[更新] #"+id+" "+phase+" "+percent+"%");
         events.send("updateProgress", "request", id, "phase", phase, "message", message, "percent", percent);
     }
 
@@ -109,6 +108,7 @@ final class AppUpdates {
             return;
         }
         Transfer task = new Transfer(id, offer);
+        log.accept("[更新] DOWNLOAD #"+id+" bytes="+offer.assetSize);
         active = task;
         io.execute(() -> fetch(task));
     }
@@ -116,8 +116,8 @@ final class AppUpdates {
     private void fetch(Transfer task) {
         File file = null;
         try {
-            File dir = UpdateFileProvider.directory(activity);
-            if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException();
+            UpdateFiles files = UpdateFileProvider.files(activity);
+            File dir = files.downloadDirectory();
             file = UpdateDownload.fetch(task.release, dir, () -> active != task, percent -> activity.runOnUiThread(() -> {
                 if (active == task) state(task.id, "downloading", "正在下载", percent);
             }));
@@ -125,14 +125,11 @@ final class AppUpdates {
             activity.runOnUiThread(() -> {
                 if (active == task) state(task.id, "verifying", "SHA-256 已通过，正在核对包名、版本和签名…", 100);
             });
-            // Android may require a .apk extension to parse an archive. Never grant access to staging names.
-            File staging = new File(dir, "checking-" + UUID.randomUUID() + ".apk");
-            if (!file.renameTo(staging)) throw new IOException();
-            file = staging;
+            // UpdateDownload creates a private pawprint-*.apk; staging names are never grantable.
             verify(file, task.release.tag);
             if (active != task) return;
-            File apk = new File(dir, "verified-" + UUID.randomUUID() + ".apk");
-            if (!file.renameTo(apk)) throw new IOException();
+            File apk = files.publishVerified(file, task.release.assetSize);
+            log.accept("[更新] VERIFIED #"+task.id+" 包名、签名、版本及摘要通过");
             file = null;
             activity.runOnUiThread(() -> {
                 if (active != task) { apk.delete(); return; }
@@ -141,6 +138,7 @@ final class AppUpdates {
                 else state(task.id, "ready", "校验通过，请回到应用后继续安装", 100);
             });
         } catch (IOException | PackageManager.NameNotFoundException | RuntimeException e) {
+            log.accept("[更新] ERROR FETCH #"+task.id+" "+MaintenanceLog.fault(e));
             String message = e instanceof ApkIdentity.Rejected || e instanceof UpdateDownload.Failure ? e.getMessage() :
                     e instanceof SocketTimeoutException ? "下载超时，请重试" : "更新失败，请检查网络、存储空间或改用浏览器";
             activity.runOnUiThread(() -> {
@@ -171,6 +169,7 @@ final class AppUpdates {
     void cancel(long id) {
         Transfer task = active;
         if (task == null || task.id != id) return;
+        log.accept("[更新] END #"+id+" 取消或清理");
         active = null;
         permission = null;
         if (task.ready != null) task.ready.delete();
@@ -181,11 +180,8 @@ final class AppUpdates {
         if (task == null || task.id != id || task.ready == null || permission != null) return;
         if (!foreground) { state(id, "ready", "请回到应用后继续安装", 100); return; }
         try {
-            if (!task.ready.isFile() || task.ready.length() != task.release.assetSize) {
-                cancel(id);
-                state(id, "error", "安装包缓存已失效，请重新下载", 0);
-                return;
-            }
+            Uri uri = UpdateFileProvider.checkedUri(activity, task.ready, task.release.assetSize);
+            log.accept("[更新] READABLE #"+id+" URI 预检通过");
             if (!activity.getPackageManager().canRequestPackageInstalls()) {
                 permission = task;
                 state(id, "permission", "请允许爪印工坊安装未知应用，返回后点「继续安装」", 100);
@@ -194,14 +190,21 @@ final class AppUpdates {
                 return;
             }
             Intent intent = new Intent(Intent.ACTION_VIEW)
-                    .setDataAndType(UpdateFileProvider.uri(task.ready), UpdateFileProvider.MIME)
+                    .setDataAndType(uri, UpdateFileProvider.MIME)
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            intent.setClipData(new ClipData("PawPrint", new String[]{UpdateFileProvider.MIME}, new ClipData.Item(uri)));
             activity.startActivity(intent);
+            // The installer may query or reopen the URI after reset/close or a subsequent retry.
             active = null;
-            state(id, "handedOff", "校验通过，已交给系统安装器。请在系统界面确认安装。", 100);
-        } catch (RuntimeException failure) {
+            state(id, "handedOff", "请在系统界面确认安装。若未成功，可重新下载或点「浏览器更新」手动安装。", 100);
+        } catch (IOException failure) {
+            log.accept("[更新] ERROR URI #"+id+" "+MaintenanceLog.fault(failure));
             cancel(id);
-            state(id, "error", "系统未能打开授权页或安装器，请改用浏览器更新", 0);
+            state(id, "error", "安装包无法读取，请重新下载或点「浏览器更新」手动安装。", 0);
+        } catch (RuntimeException failure) {
+            log.accept("[更新] ERROR INTENT #"+id+" "+MaintenanceLog.fault(failure));
+            cancel(id);
+            state(id, "error", "系统未能打开授权页或安装器，请重试或点「浏览器更新」手动安装。", 0);
         }
     }
 

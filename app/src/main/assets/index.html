@@ -11,6 +11,9 @@
   <link rel="stylesheet" href="gallery.css">
   <link rel="stylesheet" href="workspace.css">
   <link rel="stylesheet" href="queue.css">
+  <link rel="stylesheet" href="assistant.css">
+  <link rel="stylesheet" href="control.css">
+  <script defer src="upgrade.js"></script>
   <script defer src="lib/qrcode.js"></script>
   <script defer src="lib/JsBarcode.code128.min.js"></script>
   <script defer src="calibration.js"></script>
@@ -35,7 +38,12 @@
   <script defer src="boards.js"></script>
   <script defer src="ai-ops.js"></script>
   <script defer src="studio-ai.js"></script>
+  <script defer src="chat-format.js"></script>
+  <script defer src="chat-memory.js"></script>
   <script defer src="chat.js"></script>
+  <script defer src="chat-tools.js"></script>
+  <script defer src="ubuntu.js"></script>
+  <script defer src="ai-studio.js"></script>
   <script defer src="ai-panel.js"></script>
   <script defer src="studio.js"></script>
 </head>
@@ -72,6 +80,23 @@
       </g>
     </symbol>
     <symbol id="ic-history" viewBox="0 0 24 24"><path d="M3 8h18M3 16h11" stroke-width="2.2"/></symbol>
+    <symbol id="sparkles" viewBox="0 0 24 24"><path d="M10 3.5C10.7 10 12.6 12.2 19 13c-6.4.9-8.3 3-9 9-1-6-3-8.1-9-9C7 12.2 9 10 10 3.5Z" fill="currentColor" stroke="none"/><path d="M19 1.5v6m-3-3h6m-3 13v3m-1.5-1.5h3"/></symbol>
+    <symbol id="paperclip" viewBox="0 0 24 24"><path d="m20 11-8.3 8.3C6 25 0 18 5 13l9.8-9.8c4-4 9 1 5.1 5L10 18c-1.9 2-4-1-2.4-2.6L16 7"/></symbol>
+    <symbol id="picture" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="15.5" cy="8.3" r="1.5"/><path d="m3 16 5-5 8 9m-2-3 4-4 3 3"/></symbol>
+    <symbol id="filetext" viewBox="0 0 24 24"><path d="M13 2H7a3 3 0 0 0-3 3v14q0 3 3 3h10q3 0 3-3V9Zm0 1v6h6M8 13h8m-8 4h5"/></symbol>
+    <symbol id="brain" viewBox="0 0 24 24"><path d="M12 6c-1-5-7-4-7 1-3 1-4 6-1 8-1 5 5 8 8 4 3 4 9 1 8-4 3-2 2-7-1-8 0-5-6-6-7-1Zm0 0v13M4 15q3 1 4-2m12 2q-3 1-4-2M5 7q0 2 2 2m12-2q0 2-2 2"/></symbol>
+    <symbol id="languages" viewBox="0 0 24 24"><path d="M3 6h11M8 3l1 3m3 0c0 4-4 10-9 11m2-8q1 4 6 6m1 6 5-12 5 12m-8-4h6"/></symbol>
+    <symbol id="coding" viewBox="0 0 24 24"><path d="m7 7-5 5 5 5m10-10 5 5-5 5m-3-14-4 18"/></symbol>
+    <symbol id="compass" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="m8 16 2.5-5.5L16 8l-2.5 5.5Z"/></symbol>
+    <symbol id="pin" viewBox="0 0 24 24"><path d="m9 3 11 1m-2 0-1 7 3 4v1L4 15v-1l4-3 1-7m3 12-1 6"/></symbol>
+    <symbol id="fork" viewBox="0 0 24 24"><circle cx="6" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="5" r="2.5"/><path d="M6 8v8m12-8c0 8-12 2-12 8"/></symbol>
+    <symbol id="repeat" viewBox="0 0 24 24"><path d="M20 10A8 8 0 0 0 5 8L3 10m0 0V4m0 6h6m-5 4a8 8 0 0 0 15 2l2-2m0 0v6m0-6h-6"/></symbol>
+    <symbol id="ic-chat-more" viewBox="0 0 24 24"><path d="M5 12h.1m6.9 0h.1m6.9 0h.1" stroke-width="3.4"/></symbol>
+    <symbol id="quote" viewBox="0 0 24 24"><path d="M10 6H4v7h6c0 3-2 5-5 5m15-12h-6v7h6c0 3-2 5-5 5"/></symbol>
+    <symbol id="moon" viewBox="0 0 24 24"><path d="M21 15A9.3 9.3 0 0 1 9 3a9.3 9.3 0 1 0 12 12Z"/><path d="M17 3v6m-3-3h6"/></symbol>
+    <symbol id="private" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3m-5 5v2"/></symbol>
+    <symbol id="layers" viewBox="0 0 24 24"><path d="m12 2 10 5.5L12 13 2 7.5Zm-10 10L12 18l10-6m-20 5 10 5 10-5"/></symbol>
+    <symbol id="label-art" viewBox="0 0 24 24"><path d="m3 4 10-1 9 9-10 10-9-9Z"/><circle cx="8" cy="8" r="1.5"/><path d="m13 16 3-3"/></symbol>
     <symbol id="ic-compose" viewBox="0 0 24 24"><path d="M12 4H7Q3 4 3 8v9q0 4 4 4h9q4 0 4-4v-5M17.5 3.5q2-2 3.3-.4t-.5 3.2L12 14.6 8 16l1.2-4.2Z"/></symbol>
     <symbol id="ic-copy-chat" viewBox="0 0 24 24"><rect x="3" y="7" width="14" height="14" rx="3"/><path d="M8 4q0-1 3-1h7q3 0 3 3v7q0 3-1 3"/></symbol>
     <symbol id="ic-send" viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7" stroke-width="2.4"/></symbol>
@@ -82,6 +107,13 @@
     <symbol id="ic-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></symbol>
   </defs>
 </svg>
+<div id="upgrading" role="dialog" aria-modal="true" aria-labelledby="upgradeTitle" hidden>
+  <div><img src="peach.svg" alt=""><small>爪印工坊 · v1.5.0</small><h2 id="upgradeTitle">正在更新工作区</h2>
+    <progress id="upgradeProgress" max="100" value="0"></progress><p id="upgradeStep" role="status"></p>
+    <p class="hint" id="upgradeTip">正在本机转换配置，请勿关闭应用。</p>
+    <div class="tools" id="upgradeActions" hidden><button id="upgradeExport">导出诊断日志</button><button id="upgradeRetry">重新尝试</button></div>
+  </div>
+</div>
 <button id="opening" aria-label="跳过开屏，进入打印">
   <span class="print-intro">
     <span class="press"><img src="peach.svg" alt=""><span class="feed"><span class="ticket"><svg><use href="#paw"/></svg><span>爪印工坊</span></span></span>
@@ -160,33 +192,65 @@
       <p class="hint">点击标签可重新编辑。作品仅保存在本机，清除应用数据会移除全部记录。</p>
     </div>
   </section>
-  <section class="panel" id="settings" data-page="settings" aria-label="打印设置" hidden>
-    <div class="panel-head"><h2>设置</h2><button id="settingsPreview"><svg><use href="#expand"/></svg>打印预览</button></div>
+  <section class="panel" id="settings" data-page="settings" aria-label="设置" hidden>
+    <div class="panel-head"><button hidden id="settingsBack" aria-label="返回设置首页"><svg><use href="#next"/></svg></button><h2 id="settingsTitle">设置</h2><button id="settingsPreview"><svg><use href="#expand"/></svg>打印预览</button></div>
     <div class="panel-body settings-body">
-      <button class="cal-entry" id="calOpen"><svg><use href="#expand"/></svg><span><strong>拍照自动校准</strong><small id="calSummary">双张精校 · 自动识别 A / B</small></span><svg><use href="#next"/></svg></button>
+      <div id="settingsHome">
+        <h3>标签与设备</h3>
+        <button id="toQuality" data-section="qualityPage"><svg><use href="#ic-print"/></svg><span>打印品质<small id="qualityHint"></small></span><svg><use href="#next"/></svg></button>
+        <button id="toPaper" data-section="paperPage"><svg><use href="#expand"/></svg><span>纸张与位置<small id="paperHint"></small></span><svg><use href="#next"/></svg></button>
+        <h3>智能助手</h3>
+        <button id="toAI" data-section="modelPage"><svg><use href="#sparkles"/></svg><span>AI 与供应商<small>连接、搜索、系统提示词与偏好</small></span><svg><use href="#next"/></svg></button>
+        <button id="toUbuntu" data-section="linuxPage"><svg><use href="#coding"/></svg><span>Ubuntu 工作区<small>本机环境、项目文件与 AI 任务</small></span><svg><use href="#next"/></svg></button>
+        <h3>应用与维护</h3>
+        <button id="toLogs"><svg><use href="#filetext"/></svg><span>诊断日志<small>筛选、导出与隐私管理</small></span><svg><use href="#next"/></svg></button>
+        <button id="toAbout" data-section="aboutPage"><svg><use href="#ic-bloom"/></svg><span>关于与更新<small>爪印工坊 · v1.5.0</small></span><svg><use href="#next"/></svg></button>
+      </div>
+      <section id="qualityPage" hidden>
       <div class="tools">
         <button id="probe"><svg><use href="#ic-print"/></svg>轻量试印</button>
-        <button id="logButton"><svg><use href="#ic-export"/></svg>打印日志</button>
+        <button id="logButton"><svg><use href="#ic-export"/></svg>诊断日志</button>
       </div>
       <div class="row quality"><strong id="qualitySummary"></strong><button id="recommend">用推荐参数</button></div>
       <label class="row switch"><strong>轻印模式</strong><span>分段边框 · 浓度 ≤ 6</span><input type="checkbox" id="light"></label>
       <details id="lastJob" hidden><summary>上次打印回执</summary><pre id="receipt"></pre></details>
+      <div class="range"><label for="density">打印浓度</label><output id="densityValue"></output><input id="density" type="range" min="1" max="15"></div>
+      <div class="range"><label for="speed">打印速度</label><output id="speedValue"></output><input id="speed" type="range" min="1" max="5"></div>
+      </section>
+      <section id="paperPage" hidden>
+      <button class="cal-entry" id="calOpen"><svg><use href="#expand"/></svg><span><strong>拍照自动校准</strong><small id="calSummary">双张精校 · 自动识别 A / B</small></span><svg><use href="#next"/></svg></button>
       <button class="row" id="paperSettings"><strong>标签尺寸</strong><span></span><svg><use href="#next"/></svg></button>
       <div class="row gap-row">
         <label for="gap100">不干胶间隙<small>0–10 mm</small></label>
         <input id="gap100" type="text" inputmode="decimal" autocomplete="off" enterkeyhint="done" aria-label="不干胶间隙 · mm">
         <button id="gapOpen" aria-haspopup="dialog"><svg><use href="#expand"/></svg>照片测量</button>
       </div>
-      <div class="range"><label for="density">打印浓度</label><output id="densityValue"></output><input id="density" type="range" min="1" max="15"></div>
-      <div class="range"><label for="speed">打印速度</label><output id="speedValue"></output><input id="speed" type="range" min="1" max="5"></div>
       <div class="links" id="legacyShift" hidden><small id="shiftDotsValue"></small><button id="clearLegacy">取消旧偏移</button></div>
       <div class="fields position"><label>整体缩放 · %<input id="contentScale" type="number" inputmode="decimal" min="65" max="135" step="any" value="100"></label><button class="home-pos" id="zeroOffsets">位置归零</button></div>
       <div class="fields"><label>内容左右位置 · mm<input id="offsetX" type="number" inputmode="decimal" step="any" value="0"></label><label>内容上下位置 · mm<input id="offsetY" type="number" inputmode="decimal" step="any" value="0"></label></div>
       <p class="hint">正数向右、向下，负数向左、向上。位置归零保留校准。缩放 65%–135%。还原全部参数会清除所有纸型的校准。</p>
       <div class="links"><button id="resetSettings"><svg><use href="#reset"/></svg>还原全部参数</button></div>
-      <button class="row" id="aiSettings"><strong>AI 助手</strong><span>中转站、模型与参数</span><svg><use href="#next"/></svg></button>
-      <section class="about" aria-label="关于爪印工坊">
-        <div class="row"><strong>关于爪印工坊</strong><span id="version">v1.4.0</span></div>
+      </section>
+      <section id="modelPage" hidden>
+        <button class="row" id="aiSettings"><strong>供应商管理</strong><span>模型、密钥与参数</span><svg><use href="#next"/></svg></button>
+        <button class="row" id="settingsSystem"><strong>系统提示词</strong><span>默认指令与模板</span><svg><use href="#next"/></svg></button>
+        <button class="row" id="settingsPrefs"><strong>对话偏好</strong><span>思考、上下文与外观</span><svg><use href="#next"/></svg></button>
+        <button class="row" id="settingsWeb"><strong>联网搜索</strong><span>本次对话使用</span><svg><use href="#next"/></svg></button>
+        <p class="hint">模型连接和独立搜索密钥由 Android 本机加密保存。系统提示词与对话保存在应用私有空间，请勿填写密码。</p>
+      </section>
+      <section id="linuxPage" hidden>
+        <div class="linux-card"><small>本机 · PRoot</small><h3>Ubuntu 24.04</h3><p id="linuxState" role="status">等待检测 Termux</p></div>
+        <div class="tools"><button id="termOpen">打开 Termux</button><button id="termAuth">授权连接</button></div>
+        <p class="hint">① 安装并首次打开官方 Termux。在其设置中启用「允许外部应用」，或在 ~/.termux/termux.properties 设置 allow-external-apps=true 后运行 termux-reload-settings。只为受信任的应用授权。</p>
+        <p class="hint">② 返回此页授权。首次安装会通过 pkg 安装或更新 proot-distro（需第 5 版）并下载 Ubuntu，请预留数 GB 空间。已有专用环境请直接检测。</p>
+        <div class="tools"><button id="termInstall">安装专用 Ubuntu</button><button id="termCheck">检测环境</button></div>
+        <pre id="termResult" hidden></pre>
+        <p class="hint">③ 文件保存在 Termux 的 pawprint 环境。模拟 root，共享 Android 内核，不是安全沙箱；不主动挂载共享存储。停止命令会尝试结束该环境全部会话，安装只能停止等待。</p>
+        <button id="termEnter" class="primary">进入工作区</button>
+        <button id="termStop" hidden>停止等待</button>
+      </section>
+      <section class="about" id="aboutPage" aria-label="关于爪印工坊" hidden>
+        <div class="row"><strong>关于爪印工坊</strong><span id="version">v1.5.0</span></div>
         <p>作者：相安<br>邮箱：3199912548@qq.com</p>
         <button id="repo">https://github.com/xiangan666/pawprint-p1<svg><use href="#next"/></svg></button>
         <label class="row switch"><strong>自动检查更新</strong><span>每次启动时</span><input id="autoUpdates" type="checkbox" checked></label>
@@ -241,7 +305,7 @@
   <button id="library" data-tab="shelf"><svg><use href="#folder"/></svg>标签夹</button>
   <button id="settingsOpen" data-tab="settings"><svg><use href="#tune"/></svg>设置</button>
 </nav></footer>
-<button id="aiFloat" aria-label="打开 AI 对话" title="工坊助手 · 拖动调整位置"><svg><use href="#ginger"/></svg><b>AI</b></button>
+<button id="aiFloat" aria-label="打开 AI 对话" title="小爪 AI · 拖动调整位置"><svg><use href="#ginger"/></svg><b>AI</b></button>
 <div id="backdrop" hidden>
   <section class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
     <div class="sheetHead">
@@ -249,6 +313,7 @@
       <div class="sheet-name"><h2 id="sheetTitle"></h2>
         <button class="chat-only" id="aiConfigure" title="选择模型与思考强度" aria-haspopup="dialog"><span id="aiModel">选择模型</span><span id="aiEffort" hidden></span><svg aria-hidden="true"><use href="#down"/></svg></button>
       </div>
+      <button class="chat-only" id="aiPrefs" aria-label="对话偏好"><svg><use href="#tune"/></svg></button>
       <button class="chat-only" id="aiNew" aria-label="新建对话" title="新建对话"><svg><use href="#ic-compose"/></svg></button>
       <button id="close" class="round" aria-label="关闭"><svg><use href="#x"/></svg></button>
     </div>
@@ -270,41 +335,60 @@
     <div class="sheetBody" id="aiPanel" hidden>
       <div id="aiScroll">
         <div id="aiWelcome" hidden>
-          <div class="chat-art" aria-hidden="true">
-            <svg class="trail" viewBox="0 0 270 110"><path d="M4 76Q43 94 44 71C45 51 15 72 52 86Q73 94 97 77M176 68Q222 76 251 39" stroke-dasharray="3 6"/><use href="#star" x="44" y="20" width="22" height="22"/><use href="#star" x="202" y="70" width="17" height="17"/><path d="M218 19l9-9m-4 17 13-2" stroke="#f88685" stroke-width="3"/></svg>
-            <img src="peach.svg" alt=""><span><svg><use href="#paw"/></svg><i></i></span>
+          <div class="ai-hero">
+            <div class="hero-type"><small><svg><use href="#sparkles"/></svg><span id="aiKicker">小爪 AI</span></small>
+              <h3 id="aiGreeting"></h3><p id="aiIntro"></p></div>
+            <img src="orbit.svg" alt="">
           </div>
-          <h3>今天想印点什么？</h3><p>画个小图案，或是一起排版一整套标签。</p>
-          <div id="aiIdeas"></div>
-          <p class="chat-disclosure">发送时附带近期对话、工坊状态和所选画布。<br>点「＋」调整附带内容和应用方式。</p>
+          <button id="aiStartConfig"><svg><use href="#tune"/></svg>连接你的 AI 模型<svg><use href="#next"/></svg></button>
+          <div class="idea-head"><strong id="ideaTitle">试试这些</strong><button id="aiShuffle"><svg><use href="#repeat"/></svg>换一组</button></div>
+          <div id="aiIdeas"></div><div id="aiBoardCard"></div>
         </div>
         <div id="aiMessages" role="log" aria-label="对话内容"></div>
-        <div id="aiDiff"></div><p id="aiFeedback" role="status"></p>
+        <div id="aiLive" hidden></div><div id="aiDiff"></div>
+        <p id="aiFeedback" role="status"></p><div id="aiRecovery" hidden></div>
       </div>
       <div class="jump-chat"><button id="aiLatest" hidden aria-label="回到最新消息"><svg><use href="#ic-send"/></svg></button></div>
-      <div id="aiTools" hidden><button id="aiUndo" hidden><svg><use href="#reset"/></svg>撤销 AI 修改</button><small>保存后才可打印</small><button id="aiToEdit">查看画布<svg><use href="#next"/></svg></button></div>
+      <div id="aiTools" hidden><button id="aiUndo" hidden><svg><use href="#reset"/></svg>撤销修改</button><small>仅编辑稿</small><button id="aiToEdit">查看画布<svg><use href="#next"/></svg></button></div>
       <div id="aiRequest">
-        <textarea id="aiPrompt" rows="1" maxlength="4096" aria-label="给 AI 的要求" placeholder="告诉我你的想法…"></textarea>
-        <details id="aiOptions"><summary><svg><use href="#plus"/></svg><span id="aiScope"></span><span id="aiImageCount"></span><span id="aiMode"></span><svg><use href="#down"/></svg></summary>
+        <button id="aiAssistHint" hidden>要改画布？切到工坊，先预览效果 <svg><use href="#next"/></svg></button>
+        <div id="aiAttachList" hidden></div>
+        <div class="ai-writing"><textarea id="aiPrompt" rows="1" maxlength="32000" aria-label="给 AI 的要求" placeholder="问点什么，或添加图片、文件…"></textarea>
+          <button id="aiExpand" aria-label="展开输入框" aria-pressed="false"><svg><use href="#expand"/></svg></button></div>
+        <div class="compose-row">
+        <button id="aiAdd" aria-label="添加附件与工具"><svg><use href="#plus"/></svg></button>
+        <div class="ai-modes" role="group" aria-label="对话模式"><button id="aiGeneral"><svg><use href="#ic-chat"/></svg>对话</button><button id="aiStudio"><svg><use href="#layers"/></svg>工坊</button></div>
+        <button id="aiWeb" aria-label="联网搜索" aria-pressed="false"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg></button>
+        <details id="aiOptions"><summary><span id="aiScope"></span><span id="aiImageCount"></span><span id="aiMode"></span><svg><use href="#down"/></svg></summary>
           <div class="ai-tray">
             <div class="ai-tray-content">
-              <div class="ai-range"><strong>附带画布</strong><button id="aiNone">不附带</button><button id="aiCurrent">当前</button><button id="aiAll">全选</button></div>
+              <div id="aiCanvasOptions">
+              <div class="ai-range"><strong>发送画布</strong><button id="aiNone">不附带</button><button id="aiCurrent">当前</button><button id="aiAll">全选</button></div>
               <div id="aiTiles" role="group" aria-label="选择发送给 AI 的画布"></div>
-              <label class="row switch"><strong>同时发送截图</strong><input type="checkbox" id="aiImages"></label>
-              <label class="row switch"><strong>直接修改编辑稿</strong><input type="checkbox" id="aiDirect" checked></label>
-              <p class="hint" id="aiPrivacy"></p>
+              <div id="aiTargetList"></div>
+              <label class="ai-toggle"><span>同时发送截图</span><input type="checkbox" id="aiImages"></label>
+              <label class="ai-toggle"><span>跳过预览，直接改编辑稿</span><input type="checkbox" id="aiDirect"></label>
+              </div>
+              <div id="aiPersonas" hidden></div>
+              <p class="ai-caption" id="aiPrivacy"></p>
             </div>
             <button id="aiDone">完成</button>
           </div>
         </details>
         <button id="aiSend" aria-label="发送"><svg><use href="#ic-send"/></svg></button>
+        </div>
       </div>
-      <div class="pair" id="aiDecision" hidden><button id="aiReject">取消修改</button><button id="aiAccept" class="primary">应用到编辑稿</button></div>
+      <div class="chat-foot"><button id="aiMemory" hidden></button><span id="aiFooter"></span></div>
+      <div id="aiDecision" hidden><button id="aiReject">放弃方案</button><button id="aiAccept" class="ai-solid">应用到编辑稿</button></div>
       <div id="aiDrawer" hidden><div class="chat-aside" role="dialog" aria-modal="true" aria-label="历史对话">
-        <div class="chat-row"><svg><use href="#ginger"/></svg><strong>历史对话</strong><button id="aiHide" aria-label="收起历史"><svg><use href="#x"/></svg></button></div>
-        <button id="aiCreate"><svg><use href="#plus"/></svg>新建对话</button>
+        <div class="chat-row"><svg><use href="#ginger"/></svg><strong>我的对话</strong><button id="aiHide" aria-label="收起历史"><svg><use href="#x"/></svg></button></div>
+        <div class="chat-row"><button id="aiCreate" class="ai-solid"><svg><use href="#plus"/></svg>新对话</button><button id="aiTemp"><svg><use href="#private"/></svg>临时对话</button></div>
         <label class="thread-search"><svg><use href="#ic-search"/></svg><input id="aiSearch" type="search" maxlength="64" aria-label="搜索本机对话" placeholder="搜索本机对话"></label>
         <div id="aiThreads"></div><small id="threadCount"></small>
+      </div></div>
+      <div id="aiOverlay" hidden><div class="ai-pop" role="dialog" aria-modal="true" aria-labelledby="aiPopTitle">
+        <div class="chat-row"><strong id="aiPopTitle"></strong><button id="aiPopClose" aria-label="关闭工具"><svg><use href="#x"/></svg></button></div>
+        <div id="aiPopBody"></div>
       </div></div>
     </div>
     <div class="sheetBody" id="updatePanel" hidden>
@@ -349,7 +433,8 @@
     <div class="sheetBody" id="logPanel" hidden>
       <label class="row switch"><strong>在本机记录详细日志</strong><input id="recordLog" type="checkbox" checked></label>
       <p class="hint" id="logHelp">最多保留约 384 KB。记录时间、连接、参数和回执，不含标签内容、图片或蓝牙地址。</p>
-      <pre id="logText" tabindex="0" aria-label="最近的维护日志"></pre>
+      <div class="log-filter"><select id="logArea" aria-label="筛选模块"><option value="">全部模块</option><option>启动</option><option>AI</option><option>更新</option><option>迁移</option><option>Ubuntu</option><option>界面</option><option>画布</option><option>存储</option><option>文件</option><option>校准</option><option>权限</option><option>设备</option><option>蓝牙</option><option>打印</option></select><input id="logQuery" type="search" placeholder="编号或关键词" aria-label="搜索日志" maxlength="60"><label><input type="checkbox" id="logErrors">异常</label></div>
+      <small id="logCount"></small><pre id="logText" tabindex="0" aria-label="最近的维护日志"></pre>
       <div class="links"><button id="clearLogs"><svg><use href="#trash"/></svg>清空记录</button><button id="refreshLogs"><svg><use href="#reset"/></svg>刷新</button></div>
       <button class="primary" id="exportLogs"><svg><use href="#ic-export"/></svg>导出完整日志 TXT</button>
     </div>
