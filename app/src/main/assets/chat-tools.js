@@ -57,7 +57,7 @@
         else {t.system=kind==='reset'?null:edit.value.trim();if(!temporary) chat.save();}
         pawLog('SYSTEM');hide();toast(kind==='default'?'已设置默认指令，会话专用指令优先':kind==='reset'?'已恢复跟随默认':'当前会话已更新');
       }
-      body.append(caption('只用于普通对话，和回答风格一同发送。工坊、压缩与 Ubuntu 使用各自指令。'),caption(global?'编辑默认指令':t.system===null?'当前跟随默认':'本会话有专用指令'),edit,
+      body.append(caption('只用于普通对话，和回答风格一同发送。工坊与压缩使用各自指令。'),caption(global?'编辑默认指令':t.system===null?'当前跟随默认':'本会话有专用指令'),edit,
         action('用于当前会话','ic-chat',()=>apply('thread')),action('当前会话跟随默认','reset',()=>apply('reset')));
       if(!temporary) body.append(action('设为默认指令','tune',()=>apply('default')),name,action('保存为模板','bookmark',()=>{
         const n=name.value.trim(),text=edit.value.trim();if(!n||!text) return toast('请填写指令和模板名');

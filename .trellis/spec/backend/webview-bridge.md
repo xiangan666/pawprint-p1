@@ -12,22 +12,22 @@ window.pawEvent({type:'…', request, ok, error, …});
 ```
 
 - `AppBridge.post(String json)` 上限 16 MiB 字符，超限或不是对象直接丢弃。超过 1.1M 字符的包只在 WebView 桥线程上检查 `aiAsk`/`exportTemplate`（`AiRelay.fits` 或 `JsonReader` 只读路由字段），其他大包拒绝；不要在 UI 线程解析大 JSON。
-- `request` 必须是正的 JavaScript 安全整数（`requestId` 校验 ≤ `2^53-1`）。每个异步请求都带它，回包原样带回；前端只接受自己当时挂起的那个 id。
-- 原生 → JS 只走 `MainActivity.send(type, key, value, …)`，它会转义并调用 `window.pawEvent(...)`。不要把原生字符串拼进 `evaluateJavascript` 的 JS 源码；大数组或回调通过现有 `send`/脚本生成函数（带转义）传。
-- 事件字段要么是固定字符串，要么是经过校验的标量。错误文案用固定中文短语，不直接回传异常消息。
+- 采用 `request` 的选择器、配置等操作须用正的 JavaScript 安全整数（`requestId` 校验 ≤ `2^53-1`），回包原样带回，前端只接受当前挂起的编号。打印用 `session/job/pageKey`，而同机工具调用的 `request` 由原生签发，不能与页面主动请求混用。
+- 业务事件的唯一页面入口是 `window.pawEvent(...)`。普通事件调用 `MainActivity.send(type, key, value, …)`；照片、模板和 `mcpCall` 可在工作线程用同一 `eventScript` 序列化，切回主线程核对请求身份后投递。不要把原生字符串直接拼进 `evaluateJavascript`。
+- 事件用固定字段，按约定校验标量、对象及数组。错误文案用固定中文短语，不直接回传异常消息。
 
 ## 现有 action 与事件
 
-- `AppBridge` 的直接方法：`diagnostic`、`buildNumber`、`previousBuild`、`hasPreviousData`、`upgradeAi`、`finishUpgrade`、`read`、`lastTrace`、`shelfGet/shelfPut/shelfRemove`，以及总入口 `post`。
-- `post` 的 action 由 `MainActivity.handle` 分发，例如 `print`、`calibrationPrint`、`export`、`probe`、`pickPhoto`、`pickChatFile`、`pickTemplate`、`exportTemplate`、`downloadUpdate`、`installUpdate`、`aiStatus`、`aiAsk`、`aiCancel`、`aiSave`、`aiEdit`、`aiSearch`、`ubuntu…`。以代码为准，不要依赖过时的清单。
-- 每个功能桥用 `interface Events { void send(String type, Object... fields); }` 解耦回主类；测试或替换回调时只实现这个接口。
+- `AppBridge` 除 `post` 外提供 `diagnostic`、`buildNumber`、`previousBuild`、`hasPreviousData`、`upgradeAi`、`aiUpgradePending`、`finishUpgrade`、`read`、`lastTrace`、`shelfGet/shelfPut/shelfRemove`，以及 [MCP 请求有效性和回包方法](./local-mcp.md)。`upgradeAi()` 返回三态字符串，不得用真值判断。
+- `post` 按固定 action 分发，例如 `print`、`calibrationPrint`、`verificationPrint`、`export`、`probe`、`pickCalibration`、`pickGap`、`pickArtwork`、`importTemplate`、`exportTemplate`、`aiConfig`、`aiSelect`、`aiPicture`、`aiDocument`、`aiExport`、`aiAsk`、`aiCancel`。`mcpStart/Stop/Rotate/Token/Status` 表示五个带 `mcp` 前缀的本机控制动作，不是远程工具。
+- 功能桥通过回调解耦主类。MCP 在工作线程准备转义过的 `mcpCall` 事件，主线程核对代次后投递，不能在主线程或 JS 桥线程等待页面回包。
 
 ## 请求身份与页面代次
 
 - `pageGeneration` 在 `onPageStarted` 自增。`onPageStarted` 会 `reset()` 所有桥并清空 `pendingPhoto/pendingChat/pendingTemplate`。新加的异步工作必须在投递结果前确认 `generation == pageGeneration && !destroyed`，并且属于本次请求。
 - JS 的 `request` 与管理 Activity 结果码的 `pickerCode()` 是两套编号。系统选择器的结果码由原生从 `FIRST_PICKER..0xffff` 轮转，避开三个 pending 选择器；不要拿 JS request id 当 `startActivityForResult` 的 requestCode。
-- 选图、聊天文件、模板导入同时只允许一个 pending（内存里保存 id、事件名、结果码）；重复请求立即回固定错误（如“上一张图片还在处理，请稍后再选”）。`onActivityResult` 必须核对 requestCode 与 pending 身份，再把结果按原 request id 回复。
-- 取消、返回、切到后台或页面跳转后，迟到的结果一律丢弃，不能写入新页面。取消用各桥的 `reset()`/`cancel()`，并让前端用 ticket/超时关闭挂起 UI。
+- 选图、聊天文件（含对话导出）、模板交换**各自**只保留一个待处理请求。选图的同编号同事件、模板的同编号重入直接忽略；同类其他冲突返回固定错误。`onActivityResult` 按结果码找到请求，异步回包前再次核对请求对象，再按原 `request` 回复。取消当前选择应通知页面释放等待状态，不向新请求投递旧结果。
+- 取消、过期、换页或身份不匹配的回执一律丢弃。短暂切后台不等于页面已销毁：系统选择器需要接回原请求，MCP 可在页面仍响应时改稿；出纸授权和已展示的确认不能沿用到下次前台。
 
 ## 线程模型
 

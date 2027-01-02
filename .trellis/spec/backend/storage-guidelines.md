@@ -21,16 +21,25 @@
 
 ## SharedPreferences 与迁移
 
-- `configBuild`（上次升级到的 versionCode）、`studio`（旧版整包数据，迁移后移除）、`recording`、`lastTrace` 只存小标量（当前代码仅这四个 key），使用仓库既有 key。不要把画布/会话/模板写进 SharedPreferences。
-- 升级：`PawUpgrade.start`（`upgrade.js`，历史本地格式的唯一导入点）先把旧数据备份为 `upgrading`，转换并验证新 `root`，再通过 `AppBridge.finishUpgrade()` 提交；后者把 `configBuild` 改成新 versionCode 并删除旧 `studio`，若写盘失败要恢复旧值。`read()` 在 `previousBuild() < buildNumber()` 时只返回旧 `studio`，否则返回 `{}`，因此提交是切换新数据的开关。
-- AI 配置还单独走 `AiStore.migrate`（`upgradeAi`），失败时必须回固定错误，不能删除源数据。迁移中断期间允许保留 `upgrading`；`shelfRemove('root')` 在存在 `upgrading` 且旧版本未完成时才有特殊放行，不要放宽。
+- `configBuild` 是已提交的 versionCode；`studio` 是待移除的旧版整包。另有 `recording`、`lastTrace`、`aiUpgradePending`。不要在 SharedPreferences 新增画布、会话、模板或密钥正文。
+- `PawUpgrade.start` 先写 `before<key>` 备份及 `upgrading` 清单，转换辅助数据、发布并回读 `root`。旧版本未完成时才可按清单恢复，包括有条件地移除本次新建的根。已提交版本遇到残留清单只能清理，不能回滚新数据。空白首次安装建根后提交，不需要已有配置的迁移步骤。
+- 第 82 步调用 `upgradeAi(): String`。仅 `ready` 和 `deferred` 允许进入第 95 步 `finishUpgrade(): boolean`。后者一次提交 `configBuild`、移除 `studio` 并同步 `aiUpgradePending`；失败时连同内存缓存恢复旧值。**不要用 `if (upgradeAi())`**，字符串 `invalid` 也是真值。
+
+| `AiVaultUpgrade.run` 的结果 | 桥返回值 | 行为 |
+|---|---|---|
+| 无密文、已验证当前格式、旧格式转换写入并回读成功 | `ready` | 不额外改写有效新格式；清除待恢复标记 |
+| 仅 `reader.decrypt()` 抛 `GeneralSecurityException` 或 `ProviderException` | `deferred` | 不写密文、不创建替代密钥；提交标记，离线工作区可用 |
+| 文件 I/O、明文格式、写入或回读校验失败 | `invalid` | 停止启动，按清单恢复工作区，提示重试和导出诊断 |
+
+- 待恢复时 `AiStore.load` 不触发迁移，也不能当空配置覆盖。用户显式进入供应商管理才通过 `openSettings` 重试，回读成功后再清标记；清除不可读配置必须在原生窗口二次确认。明文字节在 `finally` 中清零。密钥不可用不等于已永久丢失，也不承诺恢复。
+- 回归 `AiProfilesTest` 覆盖读取异常、损坏、清零和写失败；`tests/connected.cjs` 模拟旧版本、提交失败、两侧中断、重启和显式重试。不可将模拟替身等同于 AndroidKeyStore 真机验证。
 - 新增迁移必须可重复执行、可验证、失败可回退；先写测试（参考 `tests/workspace.cjs`、`tests/studio.cjs` 的迁移场景与 `ShelfFilesTest.java`）。绝不清空应用数据。
 - 数据限制以代码为准并保持在 JS：最多 12 张画布、每张最多 `PawDesign.limit` 层、24 组会话×每组 60 条、元素库 100 份/12 MiB 等。原生不复制这些业务上限，只保留安全上限（20 MiB/条）。
 
 ## AI 密文与敏感数据
 
 - `AiStore` 使用 AndroidKeyStore 里的 AES-256-GCM 密钥，文件 `getNoBackupFilesDir()/ai-relay-v1.bin`（不进备份），`AtomicFile` 写入；格式为 12 字节 IV + 密文 + GCM tag。只允许 `AiProfiles.MAX_BYTES` 内的配置。
-- 密钥、配置、会话、聊天文件永不进入 WebView、SharedPreferences 明文、导出文件或日志。测试替身只验证加解密格式，不截图/不打印真实配置。
+- 密钥和密文不进 WebView、导出文件或日志；页面只接收展示用连接元数据和明确选择的附件预览。附件不落入历史、工作区或 MCP；对话正文可能含用户或模型引用的内容。测试只使用虚构配置。
 - 照片、导出图片只经 SAF/临时文件流转，不写公共存储；旧文件清理不得误删用户选择的结果。
 
 ## 测试要求

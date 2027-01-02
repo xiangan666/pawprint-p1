@@ -41,7 +41,6 @@ final class MaintenanceLog {
             case "SAVE": case "SAVE_ERROR": case "LOAD_ERROR": case "DRAFT": case "APPLY": case "PLAN_ERROR": case "UNDO": group="画布";break;
             case "CHAT_SAVE_ERROR": case "PREF_ERROR": case "CHAT_READ_ERROR": case "MEMORY": case "INPUT_ERROR": case "SYSTEM": group="AI";break;
             case "GAP_ERROR": case "CAL_ERROR": case "CAL_APPLY": case "GAP_APPLY": group="校准";break;
-            case "WORKSPACE": case "AGENT_STEP": case "AGENT_ERROR": case "AGENT_STOP": group="Ubuntu";break;
             default: return null;
         }
         return "["+group+"] "+code+" #"+number;

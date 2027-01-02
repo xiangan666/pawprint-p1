@@ -54,7 +54,7 @@
       for(const e of clean.items) {delete e.locked;delete e.hidden;delete e.group;}
       write([{name,design:clean},...list]);return name;
     }
-    function use(item) {
+    function use(item,preview=false) {
       check(item,'元素不存在');const {w,h}=get().cfg;
       const items=D.copy(item.design).items;
       const x=Math.min(...items.map(e=>e.x)),y=Math.min(...items.map(e=>e.y));
@@ -65,6 +65,7 @@
         e.w*=scale;e.h*=scale;if(e.size) e.size=D.clamp(e.size*scale,6,160);
         D.fit(e,{w,h});
       }
+      if(preview) return designer.composeParts(items);
       changeTab('edit');check(designer.insertParts(items),'元素过多或画布正在编辑');
     }
     function open() {
@@ -96,6 +97,7 @@
     }
     $('myParts').onclick=open;
     return {save,open,names:()=>list.map(p=>p.name),insert:name=>use(list.find(p=>p.name===name)),
+      compose:name=>use(list.find(p=>p.name===name),true),
       edit:(name,newName)=>{
         const item=list.find(p=>p.name===name);check(item,'元素不存在');
         if(newName!==null) check(valid(newName)&&!list.some(p=>p.name===newName),'元素名称为空或重复');
@@ -120,7 +122,7 @@ new/paste 无参数；select/duplicate/copy/remove 指定 board；rename 给 boa
     function studio(prompt,devices) {
       const {tab,cfg,status,copies,autoUpdates,saved,designs,battery}=get();
       const {light,density,speed,gap100,contentScale,offsetX,offsetY}=cfg;
-      const data={tab,active:boards.id(),pages:boards.list().map(b=>b.id),savedPages:boards.state().boards.map(b=>b.id),printed:boards.printed().id,unsaved:boards.pending(),printer:status,copies,autoUpdates,
+      const data={tab,active:boards.id(),pages:boards.list().map(b=>b.id),savedPages:boards.state().boards.map(b=>b.id),printed:boards.printable()?boards.printed().id:null,unsaved:boards.pending(),printer:status,copies,autoUpdates,
         battery,candidates:devices.map((_,i)=>i+1),range:env.range(),
         settings:{light,density,speed,gap100,scale:contentScale*100,offsetX,offsetY}};
       data.preview=data.savedPages.indexOf(data.printed)+1;
@@ -193,7 +195,8 @@ new/paste 无参数；select/duplicate/copy/remove 指定 board；rename 给 boa
       if(op==='preset') {
         keys('value');active();check(PawPresets.catalog.some(p=>p.id===v),'找不到模板');
         const design=PawPresets.make(v,cfg.w,cfg.h);check(D.restore(design));
-        check(boards.applyAI([{id:boards.id(),design}],boards.version()));return '已套用到编辑稿';
+        const fit=PawBorders.candidate({...env.borderConfig(cfg),design});check(!fit.error,fit.error);
+        check(boards.applyAI([{id:boards.id(),design:fit.design}],boards.version()));return '已套用到编辑稿';
       }
       if(op==='insertPart') {keys('value');active();go('edit');parts.insert(v);return '已加入画布编辑稿';}
       if(['deletePart','deleteTemplate','deleteRecord'].includes(op)) {

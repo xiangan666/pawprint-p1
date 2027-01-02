@@ -162,6 +162,22 @@ public final class AiRelayTest {
     private static void multiTurn() throws Exception {
         for (AiRelay.Protocol protocol : AiRelay.Protocol.values()) {
             AiRelay.Config saved = defaults(protocol);
+            check(reload(saved).hints.vision == null);
+            AiModel textOnly = hints(protocol, "\"capabilities\":{\"supports_vision\":false,\"reasoning\":false}");
+            AiRelay.Config limited = reload(config(protocol, textOnly, 8192, 2048, "", 0));
+            check(Boolean.FALSE.equals(limited.hints.vision));
+            Mock refused = new Mock();
+            fails(() -> request(refused, limited, false, null), "视觉模型");
+            check(refused.opens == 0);
+            Mock plain = new Mock();
+            plain.reply = ordinary(protocol);
+            send(plain, limited);
+            check(plain.opens == 1);
+            check(Boolean.FALSE.equals(hints(protocol, "\"architecture\":{\"input_modalities\":[\"text\"]}").vision));
+            check(hints(protocol, "\"vision\":123,\"input_modalities\":[]").vision == null);
+            check(Boolean.FALSE.equals(hints(protocol, "\"vision\":false,\"input_modalities\":[\"image\"]").vision));
+            AiModel visual = hints(protocol, "\"input_modalities\":[\"text\",\"image\"]");
+            check(Boolean.TRUE.equals(reload(config(protocol, visual, 8192, 2048, "", 0)).hints.vision));
             for (boolean stream : new boolean[]{false, true}) {
                 Mock mock = new Mock();
                 mock.reply = "\ufeff\n " + ordinary(protocol);
@@ -702,7 +718,7 @@ public final class AiRelayTest {
             out.writeUTF(flag == 1 ? "low" : flag == 0 ? "" : "medium");
             out.writeInt(0);
             AiRelay.Config read = AiRelay.Config.read(new DataInputStream(new ByteArrayInputStream(bytes.toByteArray())));
-            check(read.protocol == RESPONSES && read.context == 6000 && read.output == 3000);
+            check(read.protocol == RESPONSES && read.context == 6000 && read.output == 3000 && read.hints.vision == null);
             check(flag == 1 ? read.hints.options().equals(Arrays.asList("low")) : flag == 0
                     ? read.hints.options().isEmpty() : read.hints.options().equals(AiModel.DEFAULT.options()));
             roundtrip(read);

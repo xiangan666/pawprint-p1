@@ -3,10 +3,10 @@
 (() => {
   'use strict';
   const $=id=>document.getElementById(id),D=PawDesign,clip=PawExchange.clip;
-  window.PawAiStudio=({boards,make,render,icon,chat,toast,format,canEdit,propose,added,mode})=>{
+  window.PawAiStudio=({boards,make,borderConfig,icon,chat,toast,format,canEdit,propose,added,mode})=>{
     const {pop,action,caption}=chat,{button}=format;
     const active=()=>boards.list().find(b=>b.id===boards.id());
-    function draw(b) {const c=make('canvas','');render(c,b.cfg);return c;}
+    function draw(b) {const c=make('canvas','');PawBorders.preview(c,borderConfig(b.cfg));return c;}
     function card() {
       const b=active(),box=$('aiBoardCard');box.replaceChildren();
       const chip=make('button','board-link'),desc=make('span',''),has=b.cfg.design.items.length;
@@ -51,34 +51,39 @@
         const label=make('label','',title),input=make('input','');input.maxLength=i?64:36;
         input.value=clip(lines[i]??(text?'':['山野来信','手冲咖啡  /  100 g'][i]),input.maxLength);label.append(input);body.append(label);return input;
       });
-      body.append(caption(`按 ${b.cfg.w} × ${b.cfg.h} mm 新建可编辑画布，不覆盖原稿。点选排版，再点底部按钮。`));
-      const gallery=make('div','style-gallery');let selected=0,choices=[];
+      body.append(caption(`按 ${b.cfg.w} × ${b.cfg.h} mm 预览实际印区。外框上下各留至少 1 mm，添加时不覆盖原稿。`));
+      const gallery=make('div','style-gallery'),status=caption('');let selected=0,choices=[],stamp;
       const apply=action('添加为新画布','plus',()=>{
         if(!inputs[0].value.trim()) return toast('请填写主标题');
-        try {boards.addLayout(choices[selected],version);chat.hide();added();}catch(e){toast(e.message);}
-      },'ai-solid wide');body.append(gallery,apply);
+        if(stamp!==PawBorders.signature(borderConfig(active().cfg))) return toast('打印设置已改变，请重新打样');
+        if(!choices[selected]?.design) return;
+        try {boards.addLayout(choices[selected].design,version);chat.hide();added();}catch(e){toast(e.message);}
+      },'ai-solid wide');body.append(gallery,status,apply);
+      function select(n) {
+        selected=n;
+        for(const [i,x] of Array.from(gallery.children).entries()) x.setAttribute('aria-pressed',i===n);
+        apply.disabled=!inputs[0].value.trim()||!choices[n].design;
+        status.textContent=choices[n].error||'';status.hidden=!status.textContent;
+      }
       function update() {
-        const {w,h}=b.cfg,W=w*8,H=h*8,top=inputs[0].value.trim(),sub=inputs[1].value.trim();
+        const cfg=borderConfig(b.cfg),top=inputs[0].value.trim(),sub=inputs[1].value.trim();
+        stamp=PawBorders.signature(cfg);
         gallery.replaceChildren();choices=[];
         ['留白','票根','黑标'].forEach((style,n)=>{
-          const d=D.blank(w,h),push=(kind,p)=>d.items.push(D.element(d,kind,p)),width=W-36;
-          const height=Math.round(H*(sub?.38:.55)),y=Math.round((H-height)/2-(sub?H*.11:0));
-          if(n===1) {
-            push('rect',{x:7,y:7,w:W-14,h:H-14,radius:14,stroke:2});
-            if(sub) push('line',{x:16,y:y+height+1,w:W-32,h:3,stroke:2,style:'dash'});
-          }
-          push('text',{x:18,y,w:width,h:height,value:top||'主标题',bold:true,face:n===1?'serif':'sans',reverse:n===2,size:Math.round(Math.min(height*.85,width/Math.max(1,top.length)))});
-          if(sub) push('text',{x:18,y:y+height+8,w:width,h:Math.round(H*.19),value:sub,bold:false,face:n===2?'mono':'sans',size:Math.round(Math.min(H*.145,width/sub.length))});
-          choices.push(d);const tile=make('button','');tile.append(draw({cfg:{...b.cfg,design:d}}),make('span','',style));
-          tile.setAttribute('aria-pressed',n===selected);tile.onclick=()=>{selected=n;for(const x of gallery.children) x.setAttribute('aria-pressed',x===tile);};gallery.append(tile);
+          const tile=make('button','');
+          try {
+            const design=PawBorders.layout(`${top||'主标题'}\n${sub}`,cfg,['plain','ticket','black'][n]);
+            tile.append(draw({cfg:{...b.cfg,design}}));choices.push({design});
+          } catch(e) {tile.append(make('small','','需调整'));choices.push({error:e.message});}
+          tile.append(make('span','',style));tile.onclick=()=>select(n);gallery.append(tile);
         });
-        apply.disabled=!top;
+        select(selected);
       }
       inputs.forEach(input=>input.oninput=update);update();
     }
     function compare(source,after) {
       const card=make('div','ai-comparison'),name=source.name;
-      const base=draw(source),next=make('canvas',''),report=render(next,{...source.cfg,design:after.design});
+      const base=draw(source),next=make('canvas',''),report=PawBorders.preview(next,{...borderConfig(source.cfg),design:after.design});
       const head=make('strong','',name);head.append(make('small','',`${source.cfg.w} × ${source.cfg.h} mm`));card.append(head);
       for(const [canvas,label] of [[base,'原稿'],[next,'修改后']]) {
         const b=button(name+' · '+label,null,()=>{
@@ -86,7 +91,7 @@
           big.getContext('2d').drawImage(canvas,0,0);body.append(big);
         },'compare-tile');b.append(canvas,make('small','',label));card.append(b);
       }
-      if(report.error||report.warning) card.append(make('strong','warn',report.error||report.warning));
+      if(report.error||report.borderRisk||report.warning) card.append(make('strong','warn',report.error||report.borderRisk||report.warning));
       return card;
     }
     function targets(rows,focus) {

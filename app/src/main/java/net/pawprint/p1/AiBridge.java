@@ -21,7 +21,7 @@ import java.util.concurrent.Future;
 /** UI-owned request identities. Native configuration and network work never run on the UI thread. */
 final class AiBridge {
     interface Events { void send(String type, Object... fields); }
-    private static final String UNREADABLE = "读取 AI 配置失败，请清除后重新设置";
+    private static final String UNREADABLE = "AI 配置暂不可读，请解锁设备后在供应商管理中重试。画布与打印不受影响。";
     private static final String BAD_INPUT = "AI 请求格式无效，请重新发送";
     private final Activity activity;
     private final Events events;
@@ -64,7 +64,7 @@ final class AiBridge {
         int page = generation;
         settings.execute(() -> {
             try {
-                AiProfiles saved = AiStore.load(activity);
+                AiProfiles saved = edit && !busy ? AiStore.openSettings(activity) : AiStore.load(activity);
                 main.post(() -> loaded(page, id, edit, busy, saved, ""));
             } catch (IOException | GeneralSecurityException | RuntimeException failure) {
                 log.accept("[AI] ERROR VAULT #"+id+" "+MaintenanceLog.fault(failure));
@@ -143,6 +143,10 @@ final class AiBridge {
         if (saved != null && saved.hints.reasoning != null) {
             fields.add("reasoningSupported");
             fields.add(saved.hints.reasoning);
+        }
+        if (saved != null && saved.hints.vision != null) {
+            fields.add("vision");
+            fields.add(saved.hints.vision);
         }
         events.send("aiConfig", fields.toArray());
     }
@@ -243,7 +247,8 @@ final class AiBridge {
                 AiRelay.Config saved = profiles.current();
                 String search = message.has("search") ? string(message, "search") : "";
                 String scope=message.optString("scope", "");
-                log.accept("[AI] #"+id+" ASK "+(scope.matches("general|studio|compact|ubuntu")?scope:"other")
+                if (!scope.matches("general|studio|compact")) throw new AiRelay.Failure(BAD_INPUT);
+                log.accept("[AI] #"+id+" ASK "+scope
                         +" web="+(search.matches("gpt|search|deepseek")?search:"off"));
                 if (!search.isEmpty() && !"general".equals(message.optString("scope")))
                     throw new AiRelay.Failure("请在普通对话中使用联网搜索");

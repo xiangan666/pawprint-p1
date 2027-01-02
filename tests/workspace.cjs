@@ -214,14 +214,17 @@ async function run(browser) {
   const success=(p,more={})=>event({type:'result',...key(p),ok:true,...more});
   const next=async p=>{await success(p);await ready(key(p));};
   const start=async()=>{const n=await printCount();await tap('print');assert(await visible('confirm'),await val('queueStatus'));await tap('yes');assert.equal(await printCount(),n+1);return last('print');};
+  await page.selectOption('#rangeMode','custom');await page.fill('#pageNumbers','3,1-2,2');
   const firstJob=await start();assert.equal(firstJob.w,30);assert(firstJob.job<0);
   await ready(key(firstJob));await success(firstJob,{pageKey:8192});await ready(key(firstJob));assert.equal(await printCount(),1);
   await success(firstJob);await ready({job:0});assert.equal(await printCount(),1);await ready(key(firstJob));
   const job2=await last('print');assert.equal(job2.w,48);await next(firstJob);assert.equal(await printCount(),2);await next(job2);
   const job3=await last('print');assert.equal(job3.w,40);assert.equal(job3.speed,2);await next(job3);assert.equal(await printCount(),3);
-  await page.fill('#pageNumbers','1,4');await tap('print');assert.equal(await printCount(),3);assert(!(await visible('confirm')));
+  assert.equal(await page.inputValue('#rangeMode'),'current');
+  await page.selectOption('#rangeMode','custom');await page.fill('#pageNumbers','1,4');await tap('print');assert.equal(await printCount(),3);assert(!(await visible('confirm')));
   await page.fill('#pageNumbers','3,1,1');await shots('queue');
   for(const reason of ['stop','background','failed','disconnect','timeout']) {
+    await page.selectOption('#rangeMode','custom');await page.fill('#pageNumbers','3,1,1');
     const job=await start();assert.equal(job.w,30);const n=await printCount();
     if(reason==='stop') await tap('stopQueue');
     if(reason==='background') await event({type:'paused',epoch:2});
@@ -233,7 +236,22 @@ async function run(browser) {
   }
   await ready({status:'connecting',retry:2,session:++session});assert.match(await val('device'),/重连/);await ready();
   console.log('Receipt gated queue, ordered ranges, session changes, stop, no replay, timeout and battery UI: OK');
-  await tab('edit');await tap('newLabel');await tap('saveToTemplates');await page.fill('#designName','我的套装');await click('designSubmit');
+  await tab('edit');await page.locator('#boardTabs button').nth(1).click();await tab('print');
+  assert.equal(await page.inputValue('#rangeMode'),'current');assert.equal(await page.inputValue('#printBoard'),'b1');
+  const once=async w=>{
+    const count=await printCount();await click('print');assert(!await visible('confirm'));
+    const job=await last('print');assert.equal(job.w,w);assert.equal(await printCount(),count+1);await next(job);
+  };
+  await once(48);await page.selectOption('#rangeMode','custom');await page.fill('#pageNumbers','3,3');await once(40);
+  await tab('edit');await read(()=>window.fail='root');await page.locator('#boardTabs button').first().click();await tab('print');
+  const unchanged=await printCount();await tap('print');assert.equal(await printCount(),unchanged);assert.match(await val('rangeSummary'),/保存/);
+  await read(()=>window.fail=null);await tab('edit');await page.locator('#boardTabs button').nth(1).click();
+  await tap('manageBoards');await page.locator('#boardList input').nth(1).fill('未存修改');await page.locator('#boardList input').nth(1).blur();await click('close');
+  await tab('print');await tap('print');assert.equal(await printCount(),unchanged);assert.match(await val('rangeSummary'),/保存/);
+  await page.selectOption('#printBoard',third);await once(30);
+  await tab('edit');await tap('manageBoards');await tap('revertBoards');await click('yes');await tap('newLabel');
+  await tab('print');const noFallback=await printCount();await tap('print');assert.equal(await printCount(),noFallback);assert.match(await val('rangeSummary'),/保存/);
+  await tab('edit');await tap('saveToTemplates');await page.fill('#designName','我的套装');await click('designSubmit');
   assert.equal((await db()).boards.length,3);
   const round=await read(()=>{
     const ref=JSON.parse(localStorage[JSON.parse(localStorage.root).indices[0]])[0],item=PawShelf(PawAndroid).load(ref);
@@ -250,7 +268,7 @@ async function run(browser) {
   const before=await db();await page.locator('#boardTabs button').last().click();assert.deepEqual((await db()).boards,before.boards);
   await tap('manageBoards');await page.locator('.move-page button').nth(1).click();assert.equal(await page.locator('#boardList input').first().inputValue(),'原稿');
   await click('close');for(let i=0;i<10;i++) await tap('newLabel');assert.equal(await val('boardCount'),'12');
-  await load();assert.equal(await val('boardCount'),'4');assert.equal(await page.inputValue('#rangeMode'),'all');assert.deepEqual(errors,[]);
+  await load();assert.equal(await val('boardCount'),'4');assert.equal(await page.inputValue('#rangeMode'),'current');assert.deepEqual(errors,[]);
   console.log('Whole-set and legacy round-trip, blank preflight, mixed imports, reorder, 12-canvas limit, draft isolation: OK');
   const stores=()=>read(()=>[localStorage.aichats,localStorage.myparts]);
   const initialParts=(await stores())[1],savedSet=await db();

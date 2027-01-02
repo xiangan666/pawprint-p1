@@ -3,6 +3,8 @@ package net.pawprint.p1;
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.security.GeneralSecurityException;
+import java.security.ProviderException;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Map;
@@ -226,6 +228,33 @@ public final class AiProfilesTest {
         }
     }
 
+    private static void vaultUpgrade() throws Exception {
+        AiVaultUpgrade.Writer noWrite = ignored -> { throw new AssertionError("unexpected vault rewrite"); };
+        check(AiVaultUpgrade.run(() -> null, noWrite));
+        check(!AiVaultUpgrade.run(() -> { throw new GeneralSecurityException(); }, noWrite));
+        check(!AiVaultUpgrade.run(() -> { throw new ProviderException(); }, noWrite));
+        byte[] current = AiProfiles.empty().put("", "测试", chat()).encode();
+        check(AiVaultUpgrade.run(() -> current, noWrite));
+        check(Arrays.equals(current, new byte[current.length]));
+        byte[] old = record(1);
+        check(AiVaultUpgrade.run(() -> old, converted -> {
+            check(Arrays.equals(old, new byte[old.length]));
+            check(converted.current().sameAs(chat()));
+        }));
+        // 不能把存储失败、损坏的明文或写入时的密钥异常也当作可延后。
+        byte[] broken = {1, 2, 3};
+        try { AiVaultUpgrade.run(() -> broken, noWrite); throw new AssertionError(); }
+        catch (IOException expected) { check(Arrays.equals(broken, new byte[broken.length])); }
+        IOException io = new IOException();
+        try { AiVaultUpgrade.run(() -> { throw io; }, noWrite); throw new AssertionError(); }
+        catch (IOException expected) { check(expected == io); }
+        try { AiVaultUpgrade.run(() -> record(2), ignored -> { throw io; }); throw new AssertionError(); }
+        catch (IOException expected) { check(expected == io); }
+        GeneralSecurityException unavailable = new GeneralSecurityException();
+        try { AiVaultUpgrade.run(() -> record(3), ignored -> { throw unavailable; }); throw new AssertionError(); }
+        catch (GeneralSecurityException expected) { check(expected == unavailable); }
+    }
+
     private static void malformed() throws IOException {
         byte[] valid = AiProfiles.empty().put("", "甲", chat()).put("", "乙", responses()).withSearchKey(SEARCH).encode();
         for (int i = 0; i < valid.length; i++) invalid(Arrays.copyOf(valid, i));
@@ -258,6 +287,7 @@ public final class AiProfilesTest {
         isolateCredentials();
         limits();
         upgradeOnly();
+        vaultUpgrade();
         malformed();
         System.out.println("AiProfilesTest OK (" + checks + " checks, offline)");
     }

@@ -6,7 +6,7 @@ const jsQR=require('jsqr');
 const {Code128Reader,BitArray}=require('@zxing/library');
 
 // Run in a blank page: neither the editor nor the Android bridge supplies data.
-function render({source,cfg,label,omitQR=false}) {
+async function render({source,cfg,label,omitQR=false,png=false}) {
   const D=PawDesign,{w=48,h=30,calibration}=cfg,free=Array.isArray(source);
   const doc=free?D.blank(w,h):D.fromStock(source,w,h,label);
   if(free) for(const {kind,...props} of source) doc.items.push(D.element(doc,kind,{bind:'',...props}));
@@ -15,6 +15,10 @@ function render({source,cfg,label,omitQR=false}) {
   // Also print the materialized documents without the legacy asset record.
   const info=PawLabel.render(raw,cfg.light?{}:label,{template:'custom',design:doc,w,h,...cfg});
   if(info.error) return info;
+  if(png) {
+    const image=new Image();image.src=raw.toDataURL();await image.decode();
+    raw.width=image.width;raw.height=image.height;raw.getContext('2d').drawImage(image,0,0);
+  }
   function mono(canvas,W,H) {
     if(canvas.width!==W||canvas.height!==H) throw Error('wrong output dimensions');
     const pixels=canvas.getContext('2d').getImageData(0,0,W,H).data,rows=[];
@@ -169,6 +173,160 @@ async function checkGuards(page,print) {
   console.log(`${rejected.length} invalid prints rejected; adjacent artwork and staggered lines allowed`);
 }
 
+function adjust({source,cfg,previous}) {
+  const D=PawDesign,{w,h}=cfg,d=D.blank(w,h);
+  const doc=items=>({...d,items:items.map(e=>D.element(d,e.kind,e))});
+  const design=doc(source),before=JSON.stringify(design),input={...cfg,design,template:'custom'};
+  const raw=document.createElement('canvas'),original=PawLabel.render(raw,{},input),old=raw.toDataURL();
+  const result=PawRaster.safeBorders(input,previous&&doc(previous));
+  if(before!==JSON.stringify(design)||!result.changed&&JSON.stringify(result.design)!==before) throw Error('partial mutation');
+  const checked={...input,design:result.design};
+  const info=PawLabel.render(raw,{},checked);
+  if(result.changed) {
+    const again=PawRaster.safeBorders(checked);
+    if(again.changed||again.error) throw Error('not idempotent: '+again.error);
+  }
+  return {...result,info,original,same:old===raw.toDataURL(),area:PawCalibration.geometry(w,h,cfg.calibration)};
+}
+
+async function checkBorders(page) {
+  const ticket={kind:'rect',x:7,y:7,w:370,h:226,radius:14,stroke:2};
+  const base=await page.evaluate(render,{source:[ticket],cfg:{w:48,h:30},png:true});
+  const t=base.raw.findIndex(row=>row.includes('1')),b=239-base.raw.findLastIndex(row=>row.includes('1'));
+  console.log(`Unadjusted ticket PNG: top ${t}, bottom ${b} dots, warning ${!!base.borderRisk}`);
+  assert.deepEqual([t,b,!!base.borderRisk],[7,7,true]);
+  const stocks=[{w:30,h:20},{w:40,h:30,offsetY:-.375,offsetX:.5},
+    {w:48,h:30,calibration:{x:44,y:-3,pw:320,ph:240}},
+    {w:48,h:30,contentScale:1.15,offsetX:-.75,offsetY:.5,calibration:{x:-10,y:8,pw:360,ph:232}},
+    {w:40,h:30,contentScale:.85,offsetY:.25}];
+  const rule=(x,y,w,h,turn=0)=>({kind:'line',x,y,w,h,turn,stroke:2});
+  let frames=0,fixed=0,decoded=0;
+  for(const kind of ['ticket','rect','band','pair','lines']) for(const light of [false,true]) for(const stock of stocks) {
+    const cfg={...stock,light},key=kind+JSON.stringify(cfg),W=stock.w*8,H=stock.h*8;
+    const source=[];
+    if(kind==='pair'||kind==='lines') {
+      source.push(rule(2,1,W-4,4),rule(2,H-5,W-4,4,2));
+      if(kind==='lines') source.push(rule(2,1,4,H-2,1),rule(W-6,1,4,H-2,3));
+    } else {
+      const m=kind==='ticket'?7:2;
+      source.push({kind:'rect',x:m,y:m,w:W-2*m,h:H-2*m,radius:kind==='ticket'?14:0,style:kind==='band'?'band':'solid'});
+    }
+    const size=H===160?70:96;
+    source.push({kind:'qr',x:W/2-size/2,y:Math.round(H*.17),w:size,h:size,value:'B42'},
+      {kind:'bar',x:W/2-88,y:Math.round(H*.685),w:176,h:22,value:'A7-123'});
+    const {design,area:a,original,changed,same,info,error}=await page.evaluate(adjust,{source,cfg});
+    assert.equal(error,'',`${key}: ${error}`);assert.equal(info.error,'',key);
+    assert.equal(!!original.borderRisk,changed,key);assert.equal(same,!changed,key);assert.ok(!info.borderRisk,key);
+    if(stock.contentScale===.85&&!light) assert.equal(changed,false,key);
+    if(stock.contentScale===1.15) assert.match(original.error,/超出/,key);
+    for(const [i,item] of source.slice(-2).entries()) for(const [k,v] of Object.entries(item)) assert.equal(design.items.at(i-2)[k],v,key);
+    const {raw:rows,preview}=await page.evaluate(render,{source:design.items,cfg,png:true});
+    assert.deepEqual([rows[0].length,rows.length],[W,H]);
+    const ink=rows.filter(r=>r.includes('1'));
+    const l=Math.min(...ink.map(r=>r.indexOf('1'))),r=Math.max(...ink.map(r=>r.lastIndexOf('1')));
+    const t=rows.indexOf(ink[0]),b=rows.lastIndexOf(ink.at(-1));
+    assert.ok(t-a.y>=8&&a.y+a.height-1-b>=8&&l>=a.x&&r<a.x+a.width,`${key} bounds: ${[l,r,t,b]}`);
+    for(const band of [rows.slice(t,t+5),rows.slice(b-4,b+1)]) {
+      for(let x=l+20;x<=r-20;x++) assert.ok(band.some(row=>row[x]==='1'),`${key}: missing at x=${x}`);
+      if(light) assert.ok(band.every(row=>!row.includes('1'.repeat(Math.ceil(W*.55)))),key);
+    }
+    if(kind!=='pair') for(let y=t+18;y<=b-18;y++) {
+      assert.ok(rows[y].slice(l,l+4).includes('1')&&rows[y].slice(r-3,r+1).includes('1'),`${key}: side y=${y}`);
+    }
+    if(kind==='lines') for(let y=t;y<=b;y++) {
+      assert.ok(rows[y].slice(l,l+5).includes('1')&&rows[y].slice(r-4,r+1).includes('1'),`${key}: corner y=${y}`);
+    }
+    for(const data of [rows,preview].filter(Boolean)) {
+      checkQR(data,'B42',key);
+      const middle=data.findIndex((row,y)=>y>data.length*.64&&y<data.length*.85&&row.split('10').length>10);
+      assert.ok(middle>=0,key);checkBar(data,'A7-123',key,0,middle);decoded+=2;
+    }
+    frames++;if(changed)fixed++;
+  }
+  const run=(source,previous,extra={})=>page.evaluate(adjust,{source,previous,cfg:{w:48,h:30,...extra}});
+  const edge={...ticket,x:6,y:2,w:372,h:236},text={kind:'text',x:120,y:90,w:120,h:30,value:'P1'};
+  const qr={kind:'qr',x:108,y:5,w:87,h:87,value:'B42'};
+  const top=rule(2,1,380,4),bottom=rule(2,235,380,4),side=rule(2,1,4,238,1);
+  const untouched=[[[edge,{...text,value:'A'}],[text,edge]],[[{...edge,style:'band'}],[edge]],
+    [[{...edge,hidden:true}]],[[{...edge,w:80}]],[[{...edge,kind:'table'}]],
+    [[top]],[[top,{...bottom,arrow:true}]],[[rule(10,25,360,8),rule(10,120,360,8)]],
+    [[{...edge,y:8,h:224}]],[[{...edge,locked:true},text],[edge]]];
+  const changed=[[[edge,text],[text]],[[edge],[{...edge,y:18,h:204}]],[[edge],null,{offsetY:-.25}],
+    [[top,bottom]],[[top,bottom,side]],[[{...edge,y:2,h:213}]]];
+  const blocked=[[[{...edge,locked:true}]],[[top,bottom,{...side,locked:true}]],
+    [[top,bottom,side],[side]],[[edge,qr]],[[qr,edge]],
+    [[edge,{...text,y:8,reverse:true}]],[[edge],null,{offsetY:60}],[[edge],null,{shiftDots:6}]];
+  for(const cases of [untouched,changed,blocked]) for(const args of cases) {
+    const result=await run(...args),key=JSON.stringify(args);
+    assert.equal(result.changed,cases===changed,`${key}: ${result.error}`);
+    if(cases===blocked) assert.match(result.error,/[\u4e00-\u9fff]/,key); else assert.equal(result.error,'',key);
+  }
+  const shifted=await run([edge],null,{shiftDots:6});
+  assert.match(shifted.original.borderRisk,/旧硬件偏移/);assert.ok(shifted.same);
+  const calibrated=await run([edge],null,{shiftDots:6,calibration:{x:44,y:-3,pw:320,ph:240}});
+  assert.ok(calibrated.changed&&!calibrated.info.borderRisk);
+  const white=await run([{...ticket,fill:'white'},text]);
+  assert.ok(white.changed&&!white.info.borderRisk);
+  const thin={w:48,h:30,light:true,contentScale:.65};
+  const narrow=await run([rule(1,3,382,2),rule(1,235,382,2,2)],null,thin);
+  assert.ok(narrow.changed&&!narrow.info.error,narrow.error);
+  const {raw:rules}=await page.evaluate(render,{source:narrow.design.items,cfg:thin,png:true});
+  for(const band of [rules.slice(0,120),rules.slice(120)]) for(let x=72;x<312;x++) {
+    assert.ok(band.some(row=>row[x]==='1'),`thin band clipped at x=${x}`);
+  }
+  // For short numeric Code 128 a solid side rail can resemble a start pattern
+  // to a full-width single-row decoder. Compare the entire true symbol and its
+  // two ten-module quiet zones to an independently rendered borderless label.
+  const numeric={kind:'bar',x:42,y:110,w:156,h:22,value:'1234'},cfg={w:30,h:20};
+  const small={...ticket,w:226,h:146};
+  const fixedNumeric=await page.evaluate(adjust,{cfg,source:[small,numeric]});
+  assert.ok(fixedNumeric.changed&&!fixedNumeric.error);
+  const reference=await page.evaluate(render,{source:[numeric],cfg,png:true});
+  for(const source of [[small,numeric],fixedNumeric.design.items]) {
+    const {raw}=await page.evaluate(render,{source,cfg,png:true});
+    const strip=raw.slice(110,132).map(r=>r.slice(42,198));
+    assert.deepEqual(strip,reference.raw.slice(110,132).map(r=>r.slice(42,198)));
+    checkBar(strip,'1234','numeric Code 128 with both quiet zones');
+  }
+  console.log(`${frames} border PNGs (${fixed} adjusted), ${decoded} symbol decodes incl. previews; geometry, locks & collisions: OK`);
+}
+
+// Alternating light-mode marks may touch diagonally. Trace black pixels with
+// eight neighbours so the check catches a real gap at any of the four corners.
+function checkFrameTurns() {
+  const papers=[[30,20,null],[40,30,{x:-15,y:-6,pw:335,ph:237}],[48,30,{x:44,y:-12,pw:320,ph:240}]];
+  const c=document.createElement('canvas');let count=0;
+  for(const [w,h,calibration] of papers) for(const light of [false,true]) for(const contentScale of [.65,1,1.35])
+    for(const turn of [0,1,2,3]) for(const style of ['solid','band']) for(const radius of [0,14,46]) {
+      const W=w*8,H=h*8,a=PawCalibration.geometry(w,h,calibration),design=PawDesign.blank(w,h);
+      design.items.push(PawDesign.element(design,'rect',{x:2,y:1,w:W-4,h:H-2,radius,turn,style}));
+      const cfg={w,h,calibration,contentScale,design,light,offsetX:.375,offsetY:-.25};
+      const result=PawRaster.safeBorders(cfg),info=PawRaster.render(c,{},{...cfg,design:result.design});
+      const key=[w,h,light,contentScale,turn,style,radius].join('/');
+      if(result.error||info.error||info.borderRisk) throw Error(key+': '+(result.error||info.error||info.borderRisk));
+      const ink=c.getContext('2d').getImageData(0,0,W,H).data;
+      let start=-1,total=0;
+      for(let i=0;i<W*H;i++) if(!ink[4*i]) {
+        const x=i%W,y=Math.floor(i/W);
+        if(x<a.x||x>=a.x+a.width||y<a.y+8||y>=a.y+a.height-8) throw Error('outside allowance: '+key);
+        start=i;total++;
+      }
+      if(start<0) throw Error('blank frame: '+key);
+      const queue=[start];ink[4*start]=255;
+      while(queue.length) {
+        const pos=queue.pop();total--;
+        for(let dx=-1;dx<=1;dx++) for(let dy=-1;dy<=1;dy++) {
+          if(pos%W+dx<0||pos%W+dx>=W) continue;
+          const i=pos+dx+dy*W;
+          if(ink[i*4]===0) {ink[i*4]=255;queue.push(i);}
+        }
+      }
+      if(total) throw Error('disconnected stroke: '+key);
+      count++;
+    }
+  return count;
+}
+
 async function main() {
   const browser=await chromium.launch({args:['--no-sandbox','--disable-dev-shm-usage']});
   try {
@@ -180,6 +338,8 @@ async function main() {
       assert.equal(result.error,'',JSON.stringify({source,cfg,error:result.error}));
       return result;
     }
+    await checkBorders(page);
+    console.log(`${await page.evaluate(checkFrameTurns)} connected outlines at four rotations and 65–135% scaling: OK`);
     await checkStock(print);
     await checkTurns(print);
     await checkPlacement(print);

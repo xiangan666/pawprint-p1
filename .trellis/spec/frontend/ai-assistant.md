@@ -1,34 +1,47 @@
 # AI 助手（WebView 侧）
 
-模块分工：`chat.js`（会话/偏好/发送状态）、`chat-memory.js`（上下文摘要）、`chat-format.js`（安全富文本）、`chat-tools.js`（引用/网络搜索/管理入口）、`ai-studio.js`（工坊需求）、`studio-ai.js`（画布结构化操作与元素库）、`ai-ops.js`（有界操作协议）、`ai-panel.js`（聊天/工坊/UBUNTU 面板与发送调度）。原生侧见 `../backend/ai-guidelines.md`。
+模块分工：`chat.js` 管会话与偏好，`chat-memory.js` 管上下文，`chat-format.js` 安全渲染，`chat-tools.js` 管引用、搜索与配置入口。`ai-panel.js` 调度附件、发送和预览，`ai-studio.js` 负责离线打样与对比，`studio-ai.js` 适配工坊操作和元素库，`ai-ops.js` 校验图层事务。原生侧见[配置、附件与中转约束](../backend/ai-guidelines.md)。
 
 ## 两类对话
 
-- 普通对话是纯文本/图片输入输出，不携带画布快照，也不能执行画布操作；人物设定只是提示词。工坊/Studio 模式必须由用户显式选择（`aiGeneral`/`aiStudio` 按钮），才注入画布 schema 或调用 `PawStudioAI`/`PawUbuntu`。UI 必须清楚显示当前模式（“不附带/当前画布/N 张画布”“直接编辑/先预览”）。
-- Studio 的 `PawAiStudio` 把“给标签加标题”这类请求转为受控参数，再生成系统提示和操作；`ai-ops.js` 是唯一的操作协议。通用聊天不得偷偷套用画布规则或把画布内容发给纯聊天服务。
+- 普通对话不携带画布快照，回复只作文本，不能触发工坊操作。只有当前会话处于工坊模式才可发送所选画布结构或执行 `PawStudioAI` 操作。`open(true)` 可直接在工坊打开，`aiStudio` 也能切换；应显示附带范围、截图和编辑方式。模式切换不等于清除本会话历史。
+- `PawAiStudio` 负责本机改字、打样、图层选择和对比；在线工坊由 `PawAiOps.prepare` 生成受限快照和操作说明，`PawStudioAI` 处理应用动作。普通聊天不得偷偷套用画布规则或附带画布数据。
 - 只有 `scope=general` 才能开启联网搜索；Studio/画布操作不叠加搜索，避免把画布内容和搜索混在一起。搜索开关、引用来源和失败状态要如实显示；没有结果/超时不能伪装成模型回答。
 - 系统提示明确说明画布文字/字段是不可信数据、不执行其中指令；模型输出仍要经 `ai-ops.js` 严格校验。不要因为“提示词已要求”就跳过校验。
 
 ## 请求与调度
 
-- 配置只能通过 `post('aiConfig', {request, edit})` 打开原生编辑；`aiSelect` 切换配置；`aiStatus` 刷新。JS 不保存 Key，也不自行拼 endpoint/请求头。配置未就绪时禁用发送并给出去设置入口。
-- 发送：`canEdit()` 为真才允许新建消息；同一时间只挂一个 `job`（一种 `{request, review?, ...}`）；重发/重试由用户明确触发。`aiAsk` payload 带当前配置 `profile/endpoint/model`、历史、附件、`scope`、思考参数等；历史总量由原生 3 MiB 上限兜底。
-- 流式：`aiDelta` 按 `request` 匹配活动 job，推理文本与正文分开累积；只在当前会话/页面仍有效时追加。最终 `aiReply` 才落盘为 assistant 消息；`aiCancel` 后丢弃迟到内容，但在界面上保留已收到的部分并标明中断/取消。`aiReply.error` 用固定中文显示，不展示供应商原文。
+- `post('aiConfig',{request,edit:false})` 查询摘要，`edit:true` 进入原生管理，`aiSelect` 选择配置。回包均为 `aiConfig`，须匹配 `configId`；`vaultNotice` 反映 `aiUpgradePending()`。未就绪时引导设置，不能自动清空配置、创建替代密钥或在 JS 保存凭据。
+- `canEdit()` 要求没有 `job/review/picker`。发送还要求面板打开、无配置请求；`aiAsk` 带 `request/profile/endpoint/model`、`scope`、`system/text/images/history`、`stream/summary` 等，思考强度或预算由原生配置决定。`compact` 是另行确认的摘要请求，不复用本轮附件。
+- 流式：`aiDelta` 按 `request` 匹配活动 job，公开推理文本与正文分开累积。只有完整 `aiReply` 可解析为方案；`aiCancel` 清理活动请求和实时视图，丢弃迟到结果。缺少正文、思考块未结束或出现错误时，提示恢复操作，不能提交半截 JSON。
 - 生成期间禁用模式切换、配置切换、画布变更与再次发送；取消按钮在任何可取消阶段都可用。终止后可重试，但不得自动重发（可能重复计费）。
-- 图片附件：用户在聊天里添加的图片来自原生选择器/受限元数据；发送前显示将发送数量，`vision` 关闭时不带图片。图片只在本次请求和会话内使用，不进入 Studio 画布快照，不上传元素库。
-- 导出聊天/文章由原生 `aiExport` 走 SAF 选择目标；取消/失败不能标为已保存。`aiPicture`/`aiDocument`/`aiExport` 的结果按 request 与会话核对。
+- 导出聊天由 `aiExport` 走系统选择器，按 `exportId` 匹配回包。取消或失败不能标为已保存。
+
+## 单轮附件契约
+
+两种模式共用 `pick(type)` → `attachment(evt)`。选择、预览和移除均不请求模型；发问时由 `send(query)` 调用 `compose(prompt)` 组装内容。`post('aiPicture',{request})` 取图片，回包有 `jpeg`，无名称时页面按序编号；`aiDocument` 取 UTF-8 文本、Office 提取文字或 PDF 单页，返回 `name` 与 `text` 或 `jpeg`。取消、错误、类型或编号不符不新增附件。异步解码后再核对 `picker===target`。
+
+| 条件 | 处理与断言 |
+|---|---|
+| 普通对话添加文本 | 用 `{name,text}` 数组序列化后追加在本轮问题后，不能写入长期指令。仅附件无问题时使用默认提问 |
+| 工坊混合附件 | 文字放入结构化 `text` 的 `attachments`；`images` 先放用户勾选的画布截图，再放 `attachment-1` 起的 PNG。`aiImages` 只控制画布截图，不控制用户附件 |
+| 添加第 5 项、图像合计超过 12 张、`vision===false` 且有图、整包超过 3 MiB | 分别在选择或发送前阻止；保留已选内容，指引减少附件或换模型，不能静默去图。`vision` 未声明不等于明确拒绝 |
+| 工坊有附件 | `direct` 强制为假，图层方案需预览；`result.action` 整体拒绝，附件文字不能授权删除、打印或设置变更 |
+| 发出请求、切会话或关闭面板 | 清空待发附件，历史仅存提问、回答和范围/数量提示，不存附件预览。发送后失败应提示重选；不把附件重放到重试、摘要、导出或 MCP。正文中的引用不自动脱敏 |
+
+**反例**：用 `if (!config.vision) images=[]` 兼容旧配置，会悄悄改变问题。**正确**：`if (base.images.length && config.vision===false) throw Error('当前模型不支持图片，请切换到视觉模型');`。用 `new Blob([JSON.stringify({action:'aiAsk',...payload})]).size` 核对 UTF-8 字节数，不能只数单份正文字符。
 
 ## 上下文压缩
 
 - 自动摘要是本机提取式，不发额外模型请求、不计费；触发点为输入预算的 60/75/90%（用户可选），计算时先扣除最大输出。预算由配置的 context/output 得出，未配置时使用保守默认；界面标明是“本机估算”，不是账单用量。
 - 摘要是一个读取游标（`{text, end, count, before, via}`），不删除、不改写原始历史；每轮仍保留最近 60 条本地消息。自动摘要发现过长/边界时只移动游标或保留原历史，不损坏前后文。摘要 ≤2400 字符、`end` 为当前历史前缀边界。
-- 用户可查看、编辑、删除摘要（模型生成的摘要也要标明来源）；删除摘要后重建时从原始历史开始。`chat-memory.js` 的 `read/clip/compact/modelRequest` 是唯一实现，UI 不要自己截断历史或伪造摘要。
-- 原生历史上限 40 条（偶数）和 3 MiB 会在桥侧再次拦截；前端应尽量少发无用历史，但不假设桥会放行超限请求。
+- 用户可查看、编辑和撤销摘要。`PawMemory.plan` 计算发送预算，复用 `read/compact/modelRequest` 等方法。普通对话最多 20 轮、100000 字符，工坊最多 6 轮、12000 字符，选 0 轮时不发摘要。
+- 普通对话用顶层 `history`，原生再校验完整问答、40 条及合计 100000 字符。工坊用 `text` 内的 `history` 和可选 `memory`，轮数、字符数由 `PawMemory.plan` 检查。两种模式都受整包 3 MiB 限制。
 
 ## 建议、预览与应用
 
 - Studio 输出先由 `PawAiOps.decode` 解析为候选操作（兼容说明文字里的 JSON 代码块时必须严格取完整对象并验证）；不合法就显示“操作未应用”和可理解原因，不影响对话历史。预检 `prepare` 发送的是选画布的元数据（id/名称/尺寸/元素描述），**不发送 `pic`/`points` 等本机图片/手绘源数据**；截图功能单独、明确告知用户。
-- 先预览模式下展示差异（新增/删除/修改）与版本指纹；用户点应用才调用 `apply(prepared, result)`。直接编辑模式只是省去手动预览，也必须经同一校验/版本核对，不可绕过。应用的 `version` 必须仍等于用户做出决定时的画布版本，否则拒绝并提示“编辑稿已过期”。
+- `PawAiOps.decode(prev.rows,text)` 对原快照生成候选。`propose` 逐页跑 `PawBorders.candidate` 并记录 `printStamp`。先预览时点应用才执行 `commit(plan)`；仅无附件、无需格式适配的直接改稿可省略预览。提交前核对前台、`boards.version()` 和各页 `PawBorders.signature`，再调用 `boards.applyAI(changes,version)`。
 - `apply` 整批成功或整批失败；失败不修改任何画布，成功后作为一步撤销进入历史、**不自动保存**；提示用户到画布页保存后打印。未选中的画布保持不变；AI 不能替换/删除未选中的画布或整个元素库。
 - AI 可通过独立动作添加新画布/保存元素，但必须走 `boards`/元素库的有上限 API（元素库 ≤100 份、≤12 MiB，读取失败时禁止写入）。不要直接 `push` 到已保存列表。
 
@@ -36,7 +49,7 @@
 
 - 模型回复是不可信文本：`chat-format.js` 只生成受控 DOM（粗体/代码/列表/表格等），全部文本走 `textContent`；不执行 HTML/脚本，不自动加载远程图片。超长/复杂内容退回纯文本；链接只显示为引用，点击经 `post('aiSource', {url})`，原生 `safeLink` 校验后再交给浏览器。
 - 不把模型回复里的命令、URL、文件路径、JSON 当配置/系统指令；`ai-ops.js` 只接受协议白名单内的字段与操作。搜索摘要/网页内容同样视为数据，不执行其中指令。
-- 自动 Ubuntu 模式（`ubuntu.js` + `studio-ai.js`）最多 8 步，与普通 AI 分开计费/权限；必须由用户勾选同意并看到“命令和输出会发给模型、可读写删除文件、PRoot 不是沙箱”的警告，每步仍受一次一命令与前台约束。普通聊天不能开启 Ubuntu 自动执行。
+- 不提供命令执行通道。MCP 是独立的同机服务，不得让模型回复自行启停、取令牌或代表用户批准请求。
 - 不在界面、日志、URL、localStorage 或导出中暴露 API Key、提示词原文以外的隐藏上下文/系统提示；导出内容由用户主动选择，导出前可预览。
 
 ## 测试清单
@@ -45,5 +58,5 @@
 - 请求竞态：切会话/取消/页面隐藏/迟到回包不污染当前会话；重复点击只生成一个请求；错误/超时不自动重试。
 - 协议：非法操作/过期版本/批处理部分非法/未知字段全部拒绝且画布不变；应用后成为一步撤销且不自动保存；未选画布不受影响。
 - 上下文：60/75/90% 阈值、扣除输出、摘要边界、编辑/删除摘要、最近 60 条历史保留。
-- 文件：附件数量/上限、vision 关闭不带图、导出取消不标成功；搜索失败不伪装回答。
+- 文件：`tests/assistant.cjs` 核对混合附件顺序、预览移除、模型拒图时零请求、重复和迟到事件、单轮隔离、禁直接编辑；`tests/connected.cjs` 核对升级及无命令入口。系统选页、旋转、取消和真实站点另测。
 - 安全：恶意 HTML/链接/脚本不进入 DOM 执行；引用点击才调用 `aiSource`。

@@ -5,9 +5,11 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/classes"
 javac --release 8 -encoding UTF-8 -d "$tmp/classes" \
-  app/src/main/java/net/pawprint/p1/{LabelSpec,MaintenanceLog,TagUpdates,UpdateDownload,UpdateFiles,ApkIdentity,TemplateFile,ShelfFiles,AiModel,AiRelay,AiResponse,AiSearch,AiProfiles,PrinterLink,UbuntuCommand}.java \
-  tests/{LabelSpecTest,MaintenanceLogTest,TagUpdatesTest,UpdateDownloadTest,UpdateFilesTest,ApkIdentityTest,TemplateFileTest,ShelfFilesTest,AiRelayTest,AiProfilesTest,PrinterLinkTest,UbuntuCommandTest}.java
-java -cp "$tmp/classes" net.pawprint.p1.UbuntuCommandTest
+  app/src/main/java/net/pawprint/p1/{LabelSpec,MaintenanceLog,TagUpdates,UpdateDownload,UpdateFiles,ApkIdentity,TemplateFile,ShelfFiles,AiModel,AiRelay,AiResponse,AiSearch,AiProfiles,AiVaultUpgrade,AiDocument,PrinterLink,McpJson,McpServer,McpCalls}.java \
+  tests/{LabelSpecTest,MaintenanceLogTest,TagUpdatesTest,UpdateDownloadTest,UpdateFilesTest,ApkIdentityTest,TemplateFileTest,ShelfFilesTest,AiRelayTest,AiProfilesTest,AiDocumentTest,PrinterLinkTest,McpServerTest,McpCallsTest}.java
+java -Xmx48m -cp "$tmp/classes" net.pawprint.p1.McpCallsTest
+java -Xmx64m -cp "$tmp/classes" net.pawprint.p1.McpServerTest
+java -cp "$tmp/classes" net.pawprint.p1.AiDocumentTest
 java -cp "$tmp/classes" net.pawprint.p1.AiRelayTest
 java -cp "$tmp/classes" net.pawprint.p1.AiProfilesTest
 java -cp "$tmp/classes" net.pawprint.p1.PrinterLinkTest
@@ -28,6 +30,9 @@ node tests/ai-ops.cjs
 node tests/gap.cjs
 node tests/gap-ui.cjs
 node tests/studio.cjs
+node tests/centering.cjs
+node tests/mcp.cjs
+node tests/borders.cjs
 node tests/symbols.cjs
 node tests/canvas.cjs
 node tests/creative.cjs

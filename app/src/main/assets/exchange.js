@@ -151,7 +151,7 @@
       }
       $('templateFile').value='';
     };
-    return {reply,clearReview,leave:()=>{if(task&&!task.writing) task.abandoned=true;},
+    return {reply,clearReview,busy:()=>!!task,leave:()=>{if(task&&!task.writing) task.abandoned=true;},
       single:item=>exportFile(item.name,()=>P.encodeTemplate(item)),
       batch:refs=>exportFile(`爪印模板包-${refs.length}份`,()=>P.encodeMany(refs,load))};
   }

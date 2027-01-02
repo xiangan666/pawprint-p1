@@ -7,11 +7,13 @@
 | 分组 | 文件（示例，以 `index.html` 加载顺序为准） |
 |---|---|
 | 启动/迁移 | `upgrade.js`（最先加载，历史格式唯一导入点 + `PawUpgrade.start`）、`lib/qrcode.js`、`lib/JsBarcode.code128.min.js` |
-| 核心模型 | `design.js`、`portable.js`、`pals.js`、`curios.js`、`art.js`、`stories.js`、`layouts.js`、`presets.js`、`shelf.js`、`calibration.js`、`gap.js`、`label.js`、`queue.js`、`raster.js` |
-| 编辑 | `inspector.js`、`designer.js`、`gap-panel.js`、`boards.js`、`exchange.js`、`gallery.js` |
-| AI | `ai-ops.js`、`studio-ai.js`、`chat-format.js`、`chat-memory.js`、`chat.js`、`chat-tools.js`、`ai-studio.js`、`ai-panel.js` |
-| 设置/Ubuntu | `ubuntu.js`、`studio.js`（组合根，最后加载并启动） |
-| 结构/样式 | `index.html`、`studio.css`（基础 token/布局/底部导航）、`gallery.css`、`workspace.css`、`queue.css`、`assistant.css`、`control.css` |
+| 校准、打印、图形 | `calibration.js`、`label.js`、`queue.js`、`pals.js`、`curios.js`、`art.js` |
+| 设计、存储与模板 | `design.js`、`portable.js`、`shelf.js`、`exchange.js`、`stories.js`、`layouts.js`、`presets.js`、`raster.js` |
+| 编辑与测量 | `gallery.js`、`inspector.js`、`designer.js`、`gap.js`、`gap-panel.js`、`boards.js` |
+| 工坊与会话 | `ai-ops.js`、`studio-ai.js`、`chat-format.js`、`chat-memory.js`、`chat.js`、`chat-tools.js` |
+| 外框与 AI 面板 | `borders.js`（手工、AI 与 MCP 共用）、`ai-studio.js`、`ai-panel.js` |
+| 同机服务与启动 | `mcp-tools.js`（工具适配）、`mcp.js`（版本与确认单）、`studio.js`（组合根，最后启动） |
+| 结构/样式 | `index.html`、`studio.css`（基础 token/布局/底部导航）、`designer.css`、`gallery.css`、`workspace.css`、`queue.css`、`assistant.css`、`control.css` |
 | 图形 | `*.svg`（如 `peach.svg`、`orbit.svg`）与 `index.html` 内的 `<symbol id>` |
 
 测试在 `tests/*.cjs`（Node/Playwright）和 `tests/*.java`；`tests/package.py` 维护关键资产和引用清单。

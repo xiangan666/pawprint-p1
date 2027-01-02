@@ -18,14 +18,17 @@
 | 旧版本/已保存设计 | `PawDesign.restore`、`PawPortable.decode` | 可修复历史差异：有限数值钳位、丢弃未知字段、越界返回 null。写回前要保证再次 `restore` 稳定（往返测试） |
 | 导入/导出交换文件 | `PawPortable.encode/decode`、`PawExchange` | 严格校验格式、大小、引用、页数、图层上限；内容/尺寸不符就拒绝，不“尽量修” |
 | AI 操作 | `PawAiOps.prepare/apply/decode` | 与 `prepare` 时同一快照；所有 key、op、id、属性白名单与范围必须通过，任何不合法整批拒绝，**不能靠 restore 静默修复** |
+| MCP 工具 | `mcp.js` 的 `validate`、`mcp-tools.js` 的业务校验 | 按注册表拒绝未知字段、越界与错误类型；嵌套图层操作仍交给 `PawAiOps`，不可直接展开进配置。写操作另核对版本和调用有效性 |
+| 旧版加密配置 | `upgrade.js` 的 `start` | 三态字符串只放行 `ready`、`deferred`；未知值、`invalid`、旧布尔值均不能提交 |
+| 本轮附件 | `ai-panel.js` 的 `attachment`、`compose`、`send` | 匹配选择器类型及请求号；文本非空，JPEG 须解码后转 PNG；校验数量、模型能力和 UTF-8 整包大小。文件名和内容不授予操作权限 |
 | shelf / 原生事件 | `shelf.js`、各 `pawEvent` 分支 | 字段类型、长度、id/ref 存在性、session/request/epoch 匹配；失败设置 blocked 或丢弃事件 |
 | 聊天记录/文件 | `chat.js`、`chat-format.js` | 格式号、会话/消息数、role、长度、路径限制；渲染用 DOM/`textContent`，超大数据回退纯文本 |
 | AI 回复 | `chat-tools.js`、`ai-panel.js` | 文本/流只作为数据渲染；引用链接只走 `post('aiSource',{url})` 由原生 `safeLink` 校验；不执行模型给的代码/URL/HTML |
 
 ## 设计对象不变量
 
-- 页面尺寸是整数 mm（`w` 30–48、`h` 20–60），项目坐标与 `x/y/w/h` 是打印机点的整数；`turn` 0–3；`lock/round/group/hidden` 等标志是布尔；`group` 成员 ≥2 且引用存在。
-- `w/h` 描述可见框，不随 `turn` 交换；所有几何计算走 `PawDesign`（`bounds/insert/move/rotate/scaleGroup/fit` 等），不要自己写第二套旋转/缩放公式。
+- 设计纸型为整数 mm（`w` 30–48、`h` 20–60），图层 `x/y/w/h` 是整数打印点；`turn` 0–3。`locked/hidden` 为可选布尔标记，`group` 是 1 至 `PawDesign.limit` 的整数编号，同组至少两层且锁定、隐藏状态一致。
+- 图层 `w/h` 始终描述当前可见框；复用 `PawDesign.bounds/scaleGroup/fit` 和编辑器已有变换，别按 `turn` 再交换一次。`PawAiOps.prepare` 投影的画布宽高也用点，不要把它当成 `status` 中的毫米值。
 - 文本、二维码、条码、绑定字段都有内容上限与枚举（见 `ai-ops.js`/`design.js` 的校验和系统提示）；新增元素属性要同时改这些校验、`restore` 和测试，否则 AI/导入会被拒绝而 UI 能保存。
 - 元素引用在保存文件中是索引/id（按协议），AI 请求的 `b1:e2` 是会话内临时身份；不要把它持久化。图片和手绘数据只在本机，AI `prepare` 会去掉 `pic`/`points` 等源数据，只发描述。
 - `PawAiOps.apply` 只能改本次 `prepare` 选中的画布，保留未选画布；结果必须通过严格 `same()`/同类校验，处理过程中不修改输入快照。应用失败不留部分改动。
@@ -39,4 +42,4 @@
 ## 测试
 
 - 新增校验补 Node 测试：合法边界、越界、类型错误、未知字段、重复 id、超长、孤立代理项/控制字符、原型污染键、批处理中途失败不生效、往返稳定。
-- 修改共享校验后跑完整 `bash scripts/test.sh`；同时检查 `tests/portable.cjs`、`tests/shelf` 相关、`tests/ai-ops.cjs`、`tests/studio.cjs` 是否仍通过。
+- 修改共享校验后跑 `bash scripts/test.sh`。模板、索引和回滚看 `tests/canvas.cjs`、`tests/workspace.cjs`；操作与跨桥输入看 `tests/ai-ops.cjs`、`tests/mcp.cjs`、`tests/assistant.cjs` 和 `tests/connected.cjs`。

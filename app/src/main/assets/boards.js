@@ -8,11 +8,12 @@
   const paperKeys='light density speed standardDensity standardSpeed lightDensity lightSpeed qualityVersion gap100 shiftDots contentScale offsetX offsetY alignedWith'.split(' ');
   window.PawBoards=({initial,config,get,activate,save,toast,make,showSheet,closeSheet,confirmAction,archive,render})=>{
     let committed=initial.boards?.map(b=>({...b,cfg:config(b.cfg)}))||[{id:'b1',name:'画布 1',cfg:get()}];
-    let printId=initial.printId||'b1',activeId=printId,pages=committed.map(clone),dirty=new Set(),clipboard,history,serial=Date.now(),revision=0;
+    let printId=initial.printId||'b1',activeId=printId,pages=committed.map(clone),dirty=new Set(),clipboard,history,future,serial=Date.now(),revision=0;
     const current=()=>pages.find(b=>b.id===activeId);
     const sync=()=>{current().cfg=get();};
     const stored=id=>committed.find(b=>b.id===id);
     const pending=()=>dirty.size>0;
+    const printable=()=>activeId===printId&&!dirty.has(activeId);
     const list=()=>{sync();return pages;};
     function state(boards=committed,id=printId) {
       return {boards,printId:id,cfg:boards.find(b=>b.id===id).cfg};
@@ -34,17 +35,23 @@
         button.onclick=()=>select(b.id);tabs.append(button);
       }
       const now=tabs.querySelector('[aria-pressed=true]');tabs.scrollLeft=now.offsetLeft-tabs.offsetLeft-(tabs.clientWidth-now.clientWidth)/2;
-      $('printBoard').replaceChildren(...committed.map(b=>new Option(b.name,b.id,false,b.id===printId)));
+      const choices=committed.map(b=>new Option(b.name,b.id,false,b.id===printId));
+      if(activeId!==printId) {
+        const missing=new Option(`${current().name} · 需保存`,'',false,true);missing.disabled=true;
+        choices.forEach(o=>o.selected=false);choices.unshift(missing);
+      }
+      $('printBoard').replaceChildren(...choices);
       $('pasteBoard').disabled=!clipboard;
       mark();
     }
     function mark() {
-      $('draftNotice').hidden=!pending();$('save').classList.toggle('dirty',pending());
+      $('draftNotice').hidden=printable()&&!pending();$('save').classList.toggle('dirty',pending());
+      $('draftNotice').textContent=printable()?'其他画布有未保存的修改 · 返回编辑':'当前画布未保存 · 返回编辑并保存';
       for(const button of $('boardTabs').children) button.classList.toggle('dirty',dirty.has(button.dataset.board));
       $('aiUndo').hidden=!history;
     }
     function touch(ids=[activeId]) {
-      sync();revision++;history=null;ids.forEach(id=>dirty.add(id));mark();
+      sync();revision++;history=future=null;ids.forEach(id=>dirty.add(id));mark();
     }
     function select(id,force=false) {
       if(!pages.some(b=>b.id===id)) return false;
@@ -60,7 +67,7 @@
     function commit() {
       sync();const data=state(pages.map(clone),activeId);
       if(!save(data)) return false;
-      accept(data);dirty.clear();history=null;revision++;refresh();return true;
+      accept(data);dirty.clear();history=future=null;revision++;refresh();return true;
     }
     function drawPreview(b) {
       const c=make('canvas','board-sample');render(c,b.cfg);return c;
@@ -81,7 +88,7 @@
       showSheet('workspaceSave','保存画布');
     }
     function discard() {
-      pages=committed.map(clone);dirty.clear();history=null;select(printId,true);
+      pages=committed.map(clone);dirty.clear();history=future=null;select(printId,true);
     }
     function add(source,layout) {
       if(pages.length>=limit) return toast('最多 12 张画布');
@@ -122,7 +129,7 @@
         if(id===activeId) activate(b.cfg);
         touch([id]);refresh();
       } else throw Error('未识别的画布操作');
-      history=prev;mark();
+      history=prev;future=null;mark();
     }
     function manage() {
       sync();const list=$('boardList');list.replaceChildren();
@@ -152,7 +159,7 @@
       $('revertBoards').disabled=!pending();showSheet('boardPanel',`管理画布 · ${pages.length} / ${limit}`);
     }
     function touchAfterRemove(id) {
-      revision++;history=null;if(stored(id)) dirty.add(id);else dirty.delete(id);
+      revision++;history=future=null;if(stored(id)) dirty.add(id);else dirty.delete(id);
     }
     // Fresh IDs prevent page selection and paper adjustments in a working copy
     // from updating any of the previously committed pages before Save.
@@ -162,7 +169,7 @@
         let id;do {id='b'+(++serial).toString(36);} while(stored(id)||pages.some(p=>p.id===id));
         return {id,name,cfg:config({...cfg,designId:item.id,recordId:'',loose:false})};
       });
-      pages=next;dirty=new Set(next.map(p=>p.id));history=null;
+      pages=next;dirty=new Set(next.map(p=>p.id));history=future=null;
       return select(next[0].id,true);
     }
     function applyAI(boards,version) {
@@ -171,7 +178,7 @@
       const changes=new Map(boards.map(b=>[b.id,b.design]));
       pages=pages.map(b=>changes.has(b.id)?{...b,cfg:{...b.cfg,design:D.copy(changes.get(b.id)),loose:true}}:b);
       for(const id of changes.keys()) dirty.add(id);
-      history=prev;revision++;if(changes.has(activeId)) activate(current().cfg);refresh();return true;
+      history=prev;future=null;revision++;if(changes.has(activeId)) activate(current().cfg);refresh();return true;
     }
     function addLayout(design,version) {
       const next=D.restore(design);
@@ -180,15 +187,21 @@
       sync();const prev={pages:pages.map(clone),dirty:new Set(dirty),activeId};
       add(null,next);history=prev;mark();
     }
-    function undoAI() {
-      if(!history) return;
-      sync();const before=history;
+    // Only one alternate snapshot. Layer-only edits must preserve current
+    // paper settings and selection; structural edits also restore the page.
+    function travel(redo) {
+      const before=redo?future:history;
+      if(!before) return false;
+      sync();const reverse={pages:pages.map(clone),dirty:new Set(dirty)};
       if(before.activeId) {
+        reverse.activeId=activeId;
         pages=before.pages;activeId=before.activeId;
         if(stored(activeId)&&printId!==activeId) {const next=state(committed,activeId);if(save(next)) accept(next);}
       } else pages=pages.map((b,i)=>({...b,cfg:{...b.cfg,design:before.pages[i].cfg.design,loose:before.pages[i].cfg.loose}}));
-      dirty=before.dirty;history=null;revision++;activate(current().cfg);refresh();
+      dirty=before.dirty;history=redo?reverse:null;future=redo?null:reverse;
+      revision++;activate(current().cfg);refresh();return true;
     }
+    const undoAI=()=>travel(false),redoAI=()=>travel(true);
     $('save').onclick=review;$('saveCancel').onclick=closeSheet;
     $('fileBoard').onclick=$('saveToShelf').onclick=()=>archive(false);
     $('fileTemplate').onclick=$('saveToTemplates').onclick=()=>archive(true);
@@ -210,7 +223,7 @@
     }
     $('printBoard').onchange=()=>preview($('printBoard').value);
     refresh();
-    return {list,state,settingsState,accept,pending,touch,review,discard,select,preview,applyAI,addLayout,undoAI,refresh,applyTemplate,
-      operate,version:()=>revision,id:()=>activeId,printed:()=>stored(printId),dirty:()=>dirty.has(activeId),canUndo:()=>!!history};
+    return {list,state,settingsState,accept,pending,printable,touch,review,commit,discard,select,preview,applyAI,addLayout,undoAI,refresh,applyTemplate,
+      operate,version:()=>revision,id:()=>activeId,printed:()=>stored(printId),dirty:()=>dirty.has(activeId),canUndo:()=>!!history,redoAI,canRedo:()=>!!future};
   };
 })();

@@ -52,6 +52,7 @@ final class AiRelay {
 
     /** Only fixed local messages may cross the bridge. */
     static final class Failure extends IOException {
+        private static final long serialVersionUID = 1L;
         Failure(String message) { super(message); }
     }
 
@@ -155,7 +156,8 @@ final class AiRelay {
             out.writeUTF(endpoint);
             out.writeUTF(model);
             out.writeUTF(key);
-            out.writeByte(3);
+            // 保持无视觉声明的 v3 记录原样；有声明的记录增加一字节。
+            out.writeByte(hints.vision == null ? 3 : 4);
             out.writeUTF(protocol.name());
             hints.write(out);
             out.writeInt(context);
@@ -170,11 +172,11 @@ final class AiRelay {
         private static Config decode(DataInputStream in, boolean upgrade) throws IOException {
             String endpoint = in.readUTF(), model = in.readUTF(), key = in.readUTF();
             int version = in.read();
-            if (!upgrade && version != 3) throw new IOException();
+            if (!upgrade && version != 3 && version != 4) throw new IOException();
             Config result;
             if (version == -1) result = new Config(endpoint, model, key, null);
             else {
-                if (version != 2 && version != 3) throw new IOException();
+                if (version != 2 && version != 3 && version != 4) throw new IOException();
                 Protocol protocol;
                 try { protocol = Protocol.valueOf(in.readUTF()); }
                 catch (IllegalArgumentException invalid) { throw new IOException(); }
@@ -367,6 +369,8 @@ final class AiRelay {
                                boolean stream, boolean summary, AiSearch search) throws Failure {
         if (system == null || text == null || text.trim().isEmpty() || images == null || images.length > MAX_IMAGES)
             throw new Failure("请检查发送文字和图片数量（最多 12 张）");
+        if (images.length > 0 && Boolean.FALSE.equals(saved.hints.vision))
+            throw new Failure("当前模型不支持图片，请切换到视觉模型");
         if (history == null || history.length > MAX_HISTORY || history.length % 2 != 0)
             throw new Failure("对话历史需为完整问答，最多 20 轮");
         int historyChars = 0;

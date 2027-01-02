@@ -16,11 +16,23 @@
 
 ### Playwright 测试（真实页面）
 
-- `tests/studio.cjs`、`gallery.cjs` 等用 Chromium 打开 `file://…/index.html`；用 `addInitScript` 模拟 `window.PawAndroid`，用 `page.evaluate(e => window.pawEvent(e))` 注入回包。不得访问真实网络或真实设备。
+- `tests/studio.cjs`、`tests/creative.cjs` 等用 Chromium 打开 `file://…/index.html`；用 `addInitScript` 模拟 `window.PawAndroid`，用 `page.evaluate(e => window.pawEvent(e))` 注入回包。不得访问真实网络或真实设备。
 - 导航测试必须覆盖 320×640、360×720、393×852、428×870、850×460、1152×780 六个视口；断言当前 tab 唯一、重复点击不切走、无横向溢出、底部导航可点、打印页不被遮挡；禁止页面滚动到底部导航后面。
 - 每个错误/取消分支都测试：失败 toast/内联消息，状态未提交，按钮可恢复；长任务用受控事件推进，不 `sleep` 猜时间。截图仅在 `SCREENSHOTS` 环境变量设置时生成。
 - DOM 测试断言语义（可见区域、`aria-current`、`aria-pressed`、`disabled`、输入错误标记、文本），不要依赖内部变量或脆弱的选择器层级；新增测试文件加入 `scripts/test.sh`。
 - 改 UI 文本、页面结构、事件名或原生协议时先搜相关测试；不要只改实现让测试过。
+
+### 跨层回归入口
+
+| 测试入口 | 必须核对的行为 |
+|---|---|
+| `tests/connected.cjs` | 模拟桥使用真实三态字符串。旧密钥不可用时工作区可开，显式进入设置才重试；校验失败和提交失败仍回滚；不再出现命令入口 |
+| `tests/assistant.cjs`、`tests/workspace.cjs` | 两模式附件、取消与迟到、能力拒绝、强制审阅；旧版多页、写入失败、默认当前页与显式选页互不干扰 |
+| `tests/studio.cjs`、`tests/centering.cjs` | 前者同时运行 `calibration.cjs` 和 `strokes.cjs`。断言浓度 10/11/15、成功后才等就绪、A/B 顺序、旧样张、独立 V 验证与撤销 |
+| `tests/borders.cjs`、`tests/symbols.cjs` | 旧稿不静默改、锁定与冲突拒绝、旋转后线段连通、预计纸面与打印点阵一致、码区可解码 |
+| `tests/mcp.cjs` | 发现清单每项实际调用；模拟后台操作、确认单、超时、跨客户端拒绝、撤权和出纸回执。原生协议另跑 `McpServerTest`、`McpCallsTest` |
+
+不要将浏览器模拟桥、Java 回环、标准 SDK 互通和 APK 静态检查写成真机通过。系统选择器、密钥库、后台调度和物理出纸按[真机清单](../../../docs/ARCHITECTURE.md#真机验收)另记。
 
 ## 打包资产
 

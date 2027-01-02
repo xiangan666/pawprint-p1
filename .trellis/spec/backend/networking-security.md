@@ -2,9 +2,10 @@
 
 ## Manifest 与权限
 
-- 现有权限只有：`INTERNET`、`REQUEST_INSTALL_PACKAGES`、`com.termux.permission.RUN_COMMAND`，以及蓝牙旧版（≤API 30）和新版（`BLUETOOTH_CONNECT/SCAN`）权限。`allowBackup="false"`、`usesCleartextTraffic="false"`。
-- 明确禁止且由 `tests/package.py` 检查：`READ_EXTERNAL_STORAGE`、`WRITE_EXTERNAL_STORAGE`、`READ_MEDIA_IMAGES`、`CAMERA`、`INSTALL_PACKAGES`、`SYSTEM_ALERT_WINDOW`。不要通过隐式系统调用绕过文件/相机权限（选图走系统选择器/`ACTION_CREATE_DOCUMENT`，照片经系统返回后转数据 URL）。
-- `MainActivity` 是唯一 exported 入口；`UbuntuBridge$Receiver`、`UpdateFileProvider` 均 `exported="false"`，FileProvider 只授予临时 URI 权限。
+- 现有权限只有 `INTERNET`、`REQUEST_INSTALL_PACKAGES`，旧版蓝牙与位置（仅 API ≤30）、新版蓝牙（`BLUETOOTH_CONNECT/SCAN`）。`allowBackup="false"`、`usesCleartextTraffic="false"`。
+- 明确禁止且由 `tests/package.py` 检查：`READ_EXTERNAL_STORAGE`、`WRITE_EXTERNAL_STORAGE`、`READ_MEDIA_IMAGES`、`CAMERA`、`INSTALL_PACKAGES`、`SYSTEM_ALERT_WINDOW`。输入用系统选择器 `ACTION_OPEN_DOCUMENT`，导出才用 `ACTION_CREATE_DOCUMENT`；不要把本机文件路径或 URI 交给网页。
+- `MainActivity` 是唯一导出入口；`UpdateFileProvider` 不导出，只授予临时 URI 权限。不得恢复外部命令权限、包查询或结果接收器。
+- 用户开启的 [MCP](./local-mcp.md) 是原生回环**入站**监听，不是外发 HTTP 的例外。不能为它放开明文出网、WebView 网络、任意路径或对外组件。
 - 新增权限/组件要先说明用途，并同步 `README.md`/`SECURITY.md`/`tests/package.py`；能用 SAF、系统 Intent 解决就不加权限。
 
 ## WebView 边界
@@ -22,21 +23,21 @@
 | 用途 | 代码 | 约束 |
 |---|---|---|
 | 检查更新 | `TagUpdates` | 固定仓库 `xiangan666/pawprint-p1` 的 GitHub Releases API；只接受稳定版本 `vX.Y.Z`；不跟随 API 返回的链接，分页上限与 20s 期限 |
-| 下载更新 | `UpdateDownload` | 只接受受信任 GitHub 资产主机与路径形状的重定向；校验发布页 SHA-256、大小（资产 ≤64 MiB）、包名/versionCode/签名与已安装应用一致后才安装 |
-| AI 中转 | `AiRelay` | 用户配置的 HTTPS endpoint（经 `AiRelay.endpoint` 校验，无 userinfo/query/fragment/点段）；无重定向；120s 超时；请求 ≤3 MiB、回复 ≤512 KiB、历史 ≤40 条、图片 ≤12 张 |
-| AI 联网搜索 | `AiRelay`/`AiSearch` | 固定 DeepSeek 搜索接口，只在普通对话使用；结果标题经 `AiSearch` 清洗，链接必须过 `safeLink` |
+| 下载更新 | `UpdateDownload`、`AppUpdates` | 只接受受信任 GitHub 资产主机与路径形状的重定向；校验 SHA-256、大小（资产 ≤64 MiB）、同包名与签名、匹配发布标签和递增的版本号及版本代码后才交给系统 |
+| AI 中转 | `AiRelay` | 用户配置的 HTTPS endpoint（经 `AiRelay.endpoint` 校验，无 userinfo/query/fragment/点段）；无重定向；对话限时 120 秒，请求 ≤3 MiB、回复内容 ≤512 KiB、历史 ≤40 条、图片 ≤12 张。流式传输与模型列表另有限额，见[请求约束](ai-guidelines.md) |
+| AI 联网搜索 | `AiRelay`/`AiSearch` | 仅普通对话。`gpt`、`deepseek` 由所选模型接口处理；`search` 经用户确认查询词后单独请求固定的 DeepSeek 搜索接口。结果标题经 `AiSearch` 清洗，链接必须过 `safeLink` |
 
 - 用户在原生 `AiEditor` 里配置地址、模型和 Key；前端传来的 endpoint/model 必须与已保存配置一致（`AiBridge.ask`/`AiRelay` 会比对），不能借 JS 改地址。
-- Key 只放在请求头，不放进 URL；日志和错误只记阶段、耗时、状态。`AiSearch.safeLink` 只允许 HTTPS 且不含凭据/敏感查询的链接交给系统浏览器；不要用 WebView 打开。
+- Key 只放在请求头，不放进 URL；日志和错误只记阶段、耗时、状态。`AiSearch.source` 先做 `safeLink` 与 `secret` 两项检查。打开前原生再次用 `safeLink` 限定 HTTPS、主机、端口和用户信息，不能把它当作秘密内容检测器；不要用 WebView 打开。
 - 任意新域名、新的下载源或放开重定向都要先改代码里的固定白名单并补测试（`TagUpdatesTest`、`UpdateDownloadTest`、`AiRelayTest`）。
 
 ## 更新与安装
 
-- 当前版本从 `PackageManager` 读取，只提示比已安装版本新的稳定版；`UpdateDownload` 把 APK 写入 no-backup 私有目录，验证 SHA-256、大小、`ApkIdentity`（包名、versionCode、签名与当前安装一致）后，经 `FileProvider` 交给系统安装器并检查 `canRequestPackageInstalls`。
-- 下载文件只读、单次使用；取消/失败/过期要删除；安装 Intent 需要 `FLAG_GRANT_READ_URI_PERMISSION` 与明确 MIME；不能尝试静默安装（无 `INSTALL_PACKAGES`）。
+- 当前版本从 `PackageManager` 读取，只提示比已安装版本新的稳定版。`UpdateDownload` 把 APK 写入 no-backup 私有目录，校验字节数和 SHA-256；`ApkIdentity.verifyUpgrade` 要求包名及唯一签名相同、版本匹配发布标签且 `next.code > code`。核对来源授权 `canRequestPackageInstalls` 后通过 `UpdateFileProvider` 交给系统安装器。
+- 下载文件发布后只读，独立 URI 交接前试读，交接后允许安装器限时重读。失败、取消时清理未交接文件，已交接文件过期再清理；安装 Intent 需要 `FLAG_GRANT_READ_URI_PERMISSION` 与明确 MIME；不能尝试静默安装（无 `INSTALL_PACKAGES`）。
 - 更新检查/下载/安装的状态由 `AppUpdates` 通过事件通知；用户确认和系统确认都不能省略。
 
 ## 其他
 
-- 诊断日志与导出文件不含密钥/用户内容（详见 `logging-guidelines.md`）。导出 TXT/模板/PNG 走用户选择的 SAF 目标，不写公共目录。
+- 诊断日志不含密钥和用户内容（详见 `logging-guidelines.md`）。用户主动导出的对话、模板和 PNG 可包含其所选正文或作品，但不得夹带凭据或 AI 附件原件；只写所选 SAF 目标。
 - 测试：网络/校验逻辑用纯 Java 测试驱动本地数据与时间；不要为测试连接真实 GitHub 或外部 API。界面测试用模拟 `PawAndroid`，不发真实请求。

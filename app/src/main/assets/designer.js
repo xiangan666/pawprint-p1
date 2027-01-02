@@ -79,7 +79,7 @@
       });
       if(focus) { $('prop-value')?.focus(); $('prop-value')?.select(); }
     }
-    function insertParts(items) {
+    function insertParts(items,preview=false) {
       if(drag||!items.length) return false;
       const start=doc.items.length;
       if(start+items.length>D.limit) {
@@ -103,6 +103,7 @@
         }
         return e;
       });
+      if(preview) return {...doc,items:[...doc.items.map(e=>({...e})),...copies]};
       change(()=>{
         doc.items.push(...copies);mark(copies.map((_,i)=>start+i));
         pane='props';multi=pen=pan=false;
@@ -438,6 +439,7 @@
       light=cfg.light;sizeView();render();
     }
     return {open,pause,resume,back,artwork,insertParts,pick,selectedIndices:()=>ids().slice(),
+      busy:()=>!!(drag||pinch||pending||touches.size),composeParts:items=>insertParts(items,true),
       selection:()=>ids().sort((a,b)=>a-b).map(i=>({...doc.items[i]})),
       selectLayer:i=>select(i),mode};
   };

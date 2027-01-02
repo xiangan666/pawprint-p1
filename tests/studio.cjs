@@ -130,7 +130,8 @@ async function test(browser) {
   assert.equal(await page.innerText('#printStock'),'48 × 30 mm');
   await screen('print');
   await tap('#printOptions'); assert.ok(await page.isVisible('#settings'));
-  assert.equal(await page.locator('#settingsHome button:visible').count(),6);
+  for(const id of ['toQuality','toAI']) assert(await page.isVisible('#settingsHome #'+id));
+  assert.equal(await page.locator('#toUbuntu').count(),0);
   await tap('#settingsPreview'); assert.ok(await page.isVisible('#printPage'));
   await checkNavigation(page,tap);
   assert.ok((await db()).cfg.design.items.some(e=>e.kind==='text'&&e.value==='资产铭牌'));
@@ -295,11 +296,17 @@ async function test(browser) {
     assert.ok(texts.some(e=>e.value==='网络设备'&&e.hidden),'alternate stock title must survive as an editable hidden layer');
   }
   await tap('[data-tab=settings]'); await tap('#toQuality'); await tap('#light');
-  await page.locator('#density').fill('15');
   await notify({type:'state',status:'ready',name:'P1-DEMO'});
-  await tap('[data-tab=print]'); await tap('#print'); assert.match(await page.innerText('#question'),/浓度.*15/);
-  await tap('#cancel'); assert.equal((await calls('print')).length,0);
-  await tap('[data-tab=settings]'); await tap('#toQuality'); await tap('#light'); assert.equal(await page.inputValue('#density'),'6');
+  for(const [i,density] of [10,11,15].entries()) {
+    await page.locator('#density').fill(String(density));
+    assert.equal((await calls('print')).length,i);
+    await tap('[data-tab=print]');await tap('#print');
+    assert(!await page.isVisible('#confirm'));assert.equal((await calls('print')).length,i+1);
+    assert.equal((await calls('print'))[i].density,density);
+    await notify({type:'result',ok:true,message:'打印完成'});
+    await tap('[data-tab=settings]');await tap('#toQuality');
+  }
+  await tap('#light'); assert.equal(await page.inputValue('#density'),'6');
   await tap('#probe'); await tap('#cancel'); assert.equal((await calls('probe')).length,0);
   await tap('#probe'); await tap('#yes');
   assert.deepEqual(await calls('probe'),[{action:'probe',w:40,h:30}]);
@@ -315,7 +322,7 @@ async function test(browser) {
   await tap('#clearLogs'); await tap('#cancel'); assert.equal((await calls('clearLogs')).length,0);
   await tap('#clearLogs'); await tap('#yes'); assert.equal((await calls('clearLogs')).length,1);
   await tap('#close');
-  assert.equal((await calls('probe')).length,1); assert.equal((await calls('print')).length,0);
+  assert.equal((await calls('probe')).length,1); assert.equal((await calls('print')).length,3);
   console.log('v1.0.0 migration, gentle mode, native test, receipt and log commands: OK');
   await page.evaluate(()=>{
     const db={};

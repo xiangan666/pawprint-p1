@@ -4,7 +4,7 @@ const {start,saveBoard}=require('./legacy-helpers.cjs');
 // Render the actual print target on an independently sized, round-cornered sticker.
 // Project the camera plane back to the sticker, not through the detector's homography.
 async function photograph({w=48,h=30,pw=w*8,ph=h*8,x=0,y=0,angle=0,tilt=0,kind='single',
-                          side=880,fade=0,damage='',jpeg=false,glare='',uneven=false,shadow=0}) {
+                          side=880,fade=0,damage='',jpeg=false,glare='',uneven=false,shadow=0,rim=0}) {
   const target=PawCalibration.target(document.createElement('canvas'),w,h,kind);
   const source=target.getContext('2d'), cx=w*4,cy=h*4;
   // Keep the camera origin fixed even when the printed pattern is off-centre.
@@ -37,7 +37,8 @@ async function photograph({w=48,h=30,pw=w*8,ph=h*8,x=0,y=0,angle=0,tilt=0,kind='
       const tx=Math.floor(cx+rx-x), ty=Math.floor(cy+ry-y);
       const ink=tx>=0&&ty>=0&&tx<target.width&&ty<target.height&&!pixels[(ty*target.width+tx)*4];
       const faint=uneven && (ty<cy-25 || tx>cx+30);
-      const dim=shadow*Math.max(0,ry/ph-rx/pw);
+      // A one-sided shadow changes the global threshold's edge position, not the paper centre.
+      const dim=shadow*Math.max(0,ry/ph-rx/pw)+Math.abs(rim)*Math.max(0,1-(pw/2+Math.sign(rim)*rx)/24);
       value=ink&&!faint?24+fade:(faint&&ink?173:229)-dim;
     }
     seed=(Math.imul(seed,1664525)+1013904223)>>>0;
@@ -124,6 +125,102 @@ async function checkPhotos(page) {
   });
   const mean={x:44,y:-3,pw:324,ph:236};
   assert.deepEqual(combined,[mean,mean,...Array(10).fill(null)]);
+  await checkPrecision(page);
+  await checkVerification(page);
+}
+
+async function checkPrecision(page) {
+  const measured=await page.evaluate(async()=>{
+    const results=[];
+    for(const [i,angle] of [-8,33,77,134,173,216,263,311].entries()) {
+      const sign=i%2?1:-1, side=i%3?640:800;
+      const x=sign*7.25,y=-sign*3.25,kind=sign===1?'A':'B';
+      const opt={kind,x,y,side,rim:sign*60,angle,tilt:sign*.07};
+      const r=PawCalibration.detect(await testPhoto(opt),48,30,false,kind);
+      // The camera projection in photograph() fixes the true paper centre at side/2.
+      const centerError=Math.hypot(r.origin[0]-side/2,r.origin[1]-side/2);
+      results.push({angle,centerError,error:Math.max(Math.abs(r.x+x),Math.abs(r.y+y)),precise:r.precise});
+    }
+    return results;
+  });
+  const avg=measured.reduce((sum,r)=>sum+r.centerError,0)/measured.length;
+  const worst=Math.max(...measured.map(r=>r.centerError));
+  console.log(`Rotated, edge-shadowed JPEGs: ${measured.length} measured, centre error mean ${avg.toFixed(3)}, max ${worst.toFixed(3)} camera px`);
+  assert.ok(avg<.2&&worst<.4,JSON.stringify(measured));
+  for(const r of measured) {
+    assert.ok(r.error<1,JSON.stringify(r));
+    assert.ok(Number.isFinite(r.precise.x)&&Number.isFinite(r.precise.y));
+    assert.ok(!Number.isInteger(r.precise.x)||!Number.isInteger(r.precise.y));
+  }
+  const rows=await page.evaluate(()=>{
+    const pair=(a,b)=>[PawCalibration.combine(a,b),PawCalibration.combine(b,a)];
+    const a={kind:'A',w:48,h:30,x:4,y:-4,pw:320,ph:240};
+    const b={...a,kind:'B',x:5,y:-5};
+    const read=(p,x,y,pw,ph)=>({...p,precise:{x,y,pw,ph}});
+    const first=read(a,4.05,-4.05,320.05,240.05),second=read({...b,pw:321,ph:241},4.55,-4.55,320.55,240.55);
+    const bad=[{x:8,precise:{...first.precise,x:8.1}},{y:-8,precise:{...first.precise,y:-8.1}},
+      {pw:328,precise:{...first.precise,pw:328.1}},{ph:248,precise:{...first.precise,ph:248.1}},
+      {precise:{...first.precise,x:NaN}},{precise:{...first.precise,y:Infinity}},{precise:null},
+      {x:'4'},{x:NaN},{y:undefined},{w:48.5}];
+    const rejected=bad.map(change=>{
+      try { PawCalibration.combine(first,{...a,kind:'B',...change}); return false; }
+      catch { return true; }
+    });
+    return {ties:pair(a,b),zero:pair({...a,x:0,y:0},{...b,x:-1,y:1}),
+      exact:pair(first,second),mixed:pair(a,second),rejected};
+  });
+  for(const [name,x,y] of [['ties',5,-5],['zero',-1,1],['exact',4,-4],['mixed',4,-4]]) {
+    const value={x,y,pw:320,ph:240};
+    assert.deepEqual(rows[name],[value,value],name);
+  }
+  assert.ok(rows.rejected.every(Boolean),JSON.stringify(rows.rejected));
+}
+
+async function checkVerification(page) {
+  const result=await page.evaluate(()=>{
+    const cal=PawCalibration,canvas=document.createElement('canvas');
+    const profile=Object.freeze({x:6,y:-3,pw:384,ph:240});
+    const samples=[[48,30,profile],[48,30,{x:44,y:0,pw:320,ph:240}],
+      [48,30,{x:-44,y:19,pw:384,ph:240}],[30,20,{x:24,y:-16,pw:240,ph:160}],
+      [40,40,{x:-5,y:11,pw:319,ph:321}]];
+    const frames=samples.map(([w,h,p])=>{
+      const {margin}=cal.verification(canvas,w,h,p), W=canvas.width,H=canvas.height;
+      const pixels=canvas.getContext('2d').getImageData(0,0,W,H).data;
+      let l=W,r=W,t=H,b=H,ink=0,inside=0;
+      const cx=W/2+p.x,cy=H/2+p.y;
+      for(let y=0,i=0;y<H;y++) for(let x=0;x<W;x++,i+=4) {
+        if(![0,255].includes(pixels[i])||pixels[i+1]!==pixels[i]||pixels[i+2]!==pixels[i]||pixels[i+3]!==255) throw Error('not mono');
+        if(pixels[i]) continue;
+        const xx=2*cx-1-x, yy=2*cy-1-y;
+        if(pixels[(y*W+xx)*4]!==0 || pixels[(yy*W+x)*4]!==0) throw Error('not symmetric');
+        l=Math.min(l,x);r=Math.min(r,W-1-x);t=Math.min(t,y);b=Math.min(b,H-1-y);ink++;
+        if(Math.abs(y-cy)<10&&Math.abs(x-cx)<p.pw/2-margin*8-4) inside++;
+      }
+      if(W!==w*8 || H!==h*8 || ink<500 || inside<80 || Math.min(l,r,t,b)<4 || l-r!==2*p.x || t-b!==2*p.y ||
+          p.pw-(W-l-r)!==margin*16) throw Error(JSON.stringify({w,h,p,l,r,t,b,inside,margin}));
+      const png=canvas.toDataURL();
+      cal.verification(canvas,w,h,{...p,offsetX:4,offsetY:3,contentScale:.65,shiftDots:12});
+      if(png!==canvas.toDataURL()) throw Error('verification must ignore unrelated offsets and scaling');
+      const checked=cal.recheck(w,h,p,margin,margin);
+      return {margin,p,checked};
+    });
+    const shifted=[[3,1],[1,3],[2,2],[2.125,2],[2,2.125],[2.12,2],[2,2.12],
+      [2.05,1.925],[1.925,2.05],[0,4],[4,0],[2.25,2.25]].map(([l,r])=>cal.recheck(48,30,profile,l,r));
+    const invalid=[[NaN,2],[Infinity,2],[null,2],['3',1],[-1,5],[2,9],[.5,.5],[5,5],[0,4.25]];
+    const reject=fn=>{try {fn();return false;}catch(e){return e instanceof Error && /[\u4e00-\u9fff]/.test(e.message);}};
+    const rejected=invalid.map(([l,r])=>reject(()=>cal.recheck(48,30,profile,l,r)));
+    for(const p of [null,{...profile,x:97},{...profile,y:1.1},{...profile,pw:120}]) {
+      rejected.push(reject(()=>cal.verification(canvas,48,30,p)),reject(()=>cal.recheck(48,30,p,2,2)));
+    }
+    rejected.push(reject(()=>cal.recheck(48,30,{...profile,x:96},11.5,13.5)),
+      reject(()=>cal.recheck(30,20,samples[3][2],2.5,4.5)),reject(()=>cal.verification(canvas,49,30,profile)));
+    return {frames,shifted,rejected};
+  });
+  assert.deepEqual(result.frames.map(r=>r.margin),[2,2,6,3.5,2.0625]);
+  for(const r of result.frames) assert.deepEqual(r.checked,r.p);
+  assert.deepEqual(result.shifted,[-8,8,0,-1,1,0,0,-1,1,16,-16,0].map(dx=>({x:6+dx,y:-3,pw:384,ph:240})));
+  assert.ok(result.rejected.every(Boolean),JSON.stringify(result.rejected));
+  console.log('Symmetric A/B rounding, fractional consistency, 5 binary verification frames and measured left/right corrections: OK');
 }
 
 async function checkLayout(page,decode) {
@@ -164,7 +261,7 @@ async function checkLayout(page,decode) {
 
 async function checkPrintPair({page,tap,notify,calls,screen}) {
   const prints=()=>calls('calibrationPrint');
-  const state=(status,job=0,session=7)=>notify({type:'state',status,job,session,name:'P1-DEMO'});
+  const state=(status,job=0,session=7)=>notify({type:'state',status,job,session,epoch:3,name:'P1-DEMO'});
   const result=(job,ok=true,session=7)=>notify({type:'result',job,session,ok,message:ok?'打印完成':'缺纸'});
   const start=async()=>{await tap('#calPrint'); await tap('#yes'); return (await prints()).at(-1).job;};
   await tap('#calPrint'); assert.equal((await calls('scan')).length,1);
@@ -175,7 +272,7 @@ async function checkPrintPair({page,tap,notify,calls,screen}) {
   await tap('#calPrint'); await tap('#cancel'); assert.equal((await prints()).length,0);
   const a=await start();
   const target=kind=>page.evaluate(k=>PawCalibration.target(document.createElement('canvas'),48,30,k).toDataURL().split(',')[1],kind);
-  const common={action:'calibrationPrint',w:48,h:30,copies:1,density:6,speed:1,shiftDots:0,gap100:250,light:true,session:7};
+  const common={action:'calibrationPrint',w:48,h:30,copies:1,density:6,speed:1,shiftDots:0,gap100:250,light:true,session:7,epoch:3};
   assert.deepEqual(await prints(),[{...common,job:a,kind:'A',png:await target('A')}]);
   assert.ok(await page.isDisabled('#calChoose') && await page.isDisabled('#calPrint') && await page.isDisabled('#calSingle'));
   await state('printing',a);
@@ -257,7 +354,9 @@ async function checkWorkflow({page,tap,notify,calls,screen,snap}) {
   const send=async (request,jpeg)=>notify({type:'calibrationPhoto',request,jpeg});
   const valid=await photo({pw:320,x:-44,angle:-8,tilt:.11,fade:66});
   const show=async (jpeg=valid)=>{
-    await tap('#calSingle');
+    if(await page.isVisible('#calSingle')) await tap('#calSingle');
+    assert.equal(await page.getAttribute('#calSingle','aria-pressed'),'true');
+    assert(await page.isVisible('#calDual'));
     await send(await pick(),jpeg);
     await page.waitForSelector('#calReview:visible, #calStatus.problem:visible');
     assert.ok(await page.isVisible('#calReview'),await page.textContent('#calStatus'));

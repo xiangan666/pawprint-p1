@@ -42,9 +42,11 @@
   <script defer src="chat-memory.js"></script>
   <script defer src="chat.js"></script>
   <script defer src="chat-tools.js"></script>
-  <script defer src="ubuntu.js"></script>
+  <script defer src="borders.js"></script>
   <script defer src="ai-studio.js"></script>
   <script defer src="ai-panel.js"></script>
+  <script defer src="mcp-tools.js"></script>
+  <script defer src="mcp.js"></script>
   <script defer src="studio.js"></script>
 </head>
 <body>
@@ -108,7 +110,7 @@
   </defs>
 </svg>
 <div id="upgrading" role="dialog" aria-modal="true" aria-labelledby="upgradeTitle" hidden>
-  <div><img src="peach.svg" alt=""><small>爪印工坊 · v1.5.0</small><h2 id="upgradeTitle">正在更新工作区</h2>
+  <div><img src="peach.svg" alt=""><small>爪印工坊 · v1.6.1</small><h2 id="upgradeTitle">正在更新工作区</h2>
     <progress id="upgradeProgress" max="100" value="0"></progress><p id="upgradeStep" role="status"></p>
     <p class="hint" id="upgradeTip">正在本机转换配置，请勿关闭应用。</p>
     <div class="tools" id="upgradeActions" hidden><button id="upgradeExport">导出诊断日志</button><button id="upgradeRetry">重新尝试</button></div>
@@ -171,7 +173,7 @@
       <div id="warning" role="status" hidden></div>
       <button class="row" id="printOptions"><strong id="printStock"></strong><span id="printQuality"></span><svg><use href="#next"/></svg></button>
       <div class="row"><label for="rangeMode"><strong>打印范围</strong></label><select id="rangeMode" aria-describedby="rangeSummary">
-        <option value="all">全部已保存页</option><option value="current">当前预览页</option><option value="custom">自选页码</option>
+        <option value="current" selected>当前画布</option><option value="all">全部已保存页</option><option value="custom">自选页码</option>
       </select></div>
       <div class="print-range">
         <input id="pageNumbers" type="text" autocomplete="off" maxlength="96" placeholder="如 1-3，5，8" aria-label="自选页码" aria-describedby="rangeSummary" hidden>
@@ -201,10 +203,10 @@
         <button id="toPaper" data-section="paperPage"><svg><use href="#expand"/></svg><span>纸张与位置<small id="paperHint"></small></span><svg><use href="#next"/></svg></button>
         <h3>智能助手</h3>
         <button id="toAI" data-section="modelPage"><svg><use href="#sparkles"/></svg><span>AI 与供应商<small>连接、搜索、系统提示词与偏好</small></span><svg><use href="#next"/></svg></button>
-        <button id="toUbuntu" data-section="linuxPage"><svg><use href="#coding"/></svg><span>Ubuntu 工作区<small>本机环境、项目文件与 AI 任务</small></span><svg><use href="#next"/></svg></button>
+        <button id="toMcp" data-section="mcpPage"><svg><use href="#expand"/></svg><span>本机 MCP 服务<small id="mcpHint">已关闭 · 允许同机 DSH 编辑</small></span><svg><use href="#next"/></svg></button>
         <h3>应用与维护</h3>
         <button id="toLogs"><svg><use href="#filetext"/></svg><span>诊断日志<small>筛选、导出与隐私管理</small></span><svg><use href="#next"/></svg></button>
-        <button id="toAbout" data-section="aboutPage"><svg><use href="#ic-bloom"/></svg><span>关于与更新<small>爪印工坊 · v1.5.0</small></span><svg><use href="#next"/></svg></button>
+        <button id="toAbout" data-section="aboutPage"><svg><use href="#ic-bloom"/></svg><span>关于与更新<small>爪印工坊 · v1.6.1</small></span><svg><use href="#next"/></svg></button>
       </div>
       <section id="qualityPage" hidden>
       <div class="tools">
@@ -231,26 +233,29 @@
       <p class="hint">正数向右、向下，负数向左、向上。位置归零保留校准。缩放 65%–135%。还原全部参数会清除所有纸型的校准。</p>
       <div class="links"><button id="resetSettings"><svg><use href="#reset"/></svg>还原全部参数</button></div>
       </section>
+      <section id="mcpPage" hidden>
+        <p class="hint" id="mcpStatus" role="status">默认关闭。开启后仅允许同一部手机上的授权客户端连接。</p>
+        <p class="hint">持有授权令牌的应用能读取和修改画布、模板与标签夹，包括隐藏文字和码值。请只交给可信客户端，切勿粘贴到对话里。</p>
+        <button class="primary" id="mcpStart">开启本机服务</button>
+        <div id="mcpConnection" hidden>
+          <p class="hint">Streamable HTTP · Bearer 授权</p>
+          <p id="mcpAddress" dir="ltr"></p>
+          <button id="mcpToken" class="primary">查看本次授权令牌</button>
+          <div class="links"><button id="mcpRotate">撤销并换新令牌</button><button id="mcpStop">停止服务</button></div>
+        </div>
+        <p class="hint">可切到 DSH 编辑、保存和预览。出纸、删除等须返回此处确认；在手机上核对目标再操作。关闭或换令牌即断开旧会话，已提交的纸张不能撤回。</p>
+        <p class="hint">不在后台保活。系统冻结应用时请求可能超时；恢复后先查看状态，不要直接重发。应用退出后需重新开启和授权。</p>
+      </section>
       <section id="modelPage" hidden>
+        <p id="vaultNotice" class="hint" role="status" hidden>已保留原有加密配置。请解锁设备后点「供应商管理」重试。画布和打印不受影响，无需卸载或清除应用数据。</p>
         <button class="row" id="aiSettings"><strong>供应商管理</strong><span>模型、密钥与参数</span><svg><use href="#next"/></svg></button>
         <button class="row" id="settingsSystem"><strong>系统提示词</strong><span>默认指令与模板</span><svg><use href="#next"/></svg></button>
         <button class="row" id="settingsPrefs"><strong>对话偏好</strong><span>思考、上下文与外观</span><svg><use href="#next"/></svg></button>
         <button class="row" id="settingsWeb"><strong>联网搜索</strong><span>本次对话使用</span><svg><use href="#next"/></svg></button>
         <p class="hint">模型连接和独立搜索密钥由 Android 本机加密保存。系统提示词与对话保存在应用私有空间，请勿填写密码。</p>
       </section>
-      <section id="linuxPage" hidden>
-        <div class="linux-card"><small>本机 · PRoot</small><h3>Ubuntu 24.04</h3><p id="linuxState" role="status">等待检测 Termux</p></div>
-        <div class="tools"><button id="termOpen">打开 Termux</button><button id="termAuth">授权连接</button></div>
-        <p class="hint">① 安装并首次打开官方 Termux。在其设置中启用「允许外部应用」，或在 ~/.termux/termux.properties 设置 allow-external-apps=true 后运行 termux-reload-settings。只为受信任的应用授权。</p>
-        <p class="hint">② 返回此页授权。首次安装会通过 pkg 安装或更新 proot-distro（需第 5 版）并下载 Ubuntu，请预留数 GB 空间。已有专用环境请直接检测。</p>
-        <div class="tools"><button id="termInstall">安装专用 Ubuntu</button><button id="termCheck">检测环境</button></div>
-        <pre id="termResult" hidden></pre>
-        <p class="hint">③ 文件保存在 Termux 的 pawprint 环境。模拟 root，共享 Android 内核，不是安全沙箱；不主动挂载共享存储。停止命令会尝试结束该环境全部会话，安装只能停止等待。</p>
-        <button id="termEnter" class="primary">进入工作区</button>
-        <button id="termStop" hidden>停止等待</button>
-      </section>
       <section class="about" id="aboutPage" aria-label="关于爪印工坊" hidden>
-        <div class="row"><strong>关于爪印工坊</strong><span id="version">v1.5.0</span></div>
+        <div class="row"><strong>关于爪印工坊</strong><span id="version">v1.6.1</span></div>
         <p>作者：相安<br>邮箱：3199912548@qq.com</p>
         <button id="repo">https://github.com/xiangan666/pawprint-p1<svg><use href="#next"/></svg></button>
         <label class="row switch"><strong>自动检查更新</strong><span>每次启动时</span><input id="autoUpdates" type="checkbox" checked></label>
@@ -352,6 +357,11 @@
       <div id="aiTools" hidden><button id="aiUndo" hidden><svg><use href="#reset"/></svg>撤销修改</button><small>仅编辑稿</small><button id="aiToEdit">查看画布<svg><use href="#next"/></svg></button></div>
       <div id="aiRequest">
         <button id="aiAssistHint" hidden>要改画布？切到工坊，先预览效果 <svg><use href="#next"/></svg></button>
+        <div class="attachment-actions" id="aiPickers">
+          <button id="aiPickImage"><svg><use href="#picture"/></svg>图片</button>
+          <button id="aiPickFile"><svg><use href="#filetext"/></svg>文件</button>
+          <small id="aiAttachmentHint" role="status"></small>
+        </div>
         <div id="aiAttachList" hidden></div>
         <div class="ai-writing"><textarea id="aiPrompt" rows="1" maxlength="32000" aria-label="给 AI 的要求" placeholder="问点什么，或添加图片、文件…"></textarea>
           <button id="aiExpand" aria-label="展开输入框" aria-pressed="false"><svg><use href="#expand"/></svg></button></div>
@@ -433,7 +443,7 @@
     <div class="sheetBody" id="logPanel" hidden>
       <label class="row switch"><strong>在本机记录详细日志</strong><input id="recordLog" type="checkbox" checked></label>
       <p class="hint" id="logHelp">最多保留约 384 KB。记录时间、连接、参数和回执，不含标签内容、图片或蓝牙地址。</p>
-      <div class="log-filter"><select id="logArea" aria-label="筛选模块"><option value="">全部模块</option><option>启动</option><option>AI</option><option>更新</option><option>迁移</option><option>Ubuntu</option><option>界面</option><option>画布</option><option>存储</option><option>文件</option><option>校准</option><option>权限</option><option>设备</option><option>蓝牙</option><option>打印</option></select><input id="logQuery" type="search" placeholder="编号或关键词" aria-label="搜索日志" maxlength="60"><label><input type="checkbox" id="logErrors">异常</label></div>
+      <div class="log-filter"><select id="logArea" aria-label="筛选模块"><option value="">全部模块</option><option>启动</option><option>AI</option><option>更新</option><option>迁移</option><option>界面</option><option>画布</option><option>存储</option><option>文件</option><option>校准</option><option>权限</option><option>设备</option><option>蓝牙</option><option>打印</option></select><input id="logQuery" type="search" placeholder="编号或关键词" aria-label="搜索日志" maxlength="60"><label><input type="checkbox" id="logErrors">异常</label></div>
       <small id="logCount"></small><pre id="logText" tabindex="0" aria-label="最近的维护日志"></pre>
       <div class="links"><button id="clearLogs"><svg><use href="#trash"/></svg>清空记录</button><button id="refreshLogs"><svg><use href="#reset"/></svg>刷新</button></div>
       <button class="primary" id="exportLogs"><svg><use href="#ic-export"/></svg>导出完整日志 TXT</button>
@@ -464,15 +474,24 @@
     </div>
     <div class="sheetBody" id="calPanel" hidden>
       <div id="calSetup">
-        <div class="cal-options" role="group" aria-label="校准方式">
-          <button id="calDual" aria-pressed="true">双张精校</button><button id="calSingle" aria-pressed="false">兼容旧单张</button>
-        </div>
         <div class="cal-intro"><div class="cal-samples"><canvas id="calTarget" aria-label="校准样张示意"></canvas><canvas id="calTargetB" aria-label="B 样张示意"></canvas></div><div><b id="calStock"></b><p id="calDescription"></p></div></div>
         <p class="hint" id="calPrior"></p>
+        <button class="cal-secondary" id="calVerify" hidden>验证居中 · 打印一张测量框</button>
+        <div id="calMeasure" hidden>
+          <strong>复核本张左右留白</strong>
+          <p class="hint" id="calRuler"></p>
+          <div class="pair"><label>左侧 · mm<input type="number" min="0" step="any" inputmode="decimal" id="calLeft"></label><label>右侧 · mm<input type="number" min="0" step="any" inputmode="decimal" id="calRight"></label></div>
+          <p class="hint" id="calDelta" role="status"></p>
+          <button class="primary" id="calAdjust" disabled>应用本次修正</button>
+          <button class="cal-secondary" id="calSkip">不修正，返回双张精校</button>
+        </div>
+        <div id="calProcedure">
         <button id="calPrint" class="primary">打印 A、B 两张样张</button>
         <p class="hint">把白贴纸贴平在深色哑光面上。每张单独拍一张照片，正对纸面，四边留出一圈背景，拍清方块、点列和十字。</p>
         <button class="cal-secondary" id="calChoose">选择第 1 张照片 · A 或 B</button>
         <input type="file" id="calFile" accept="image/jpeg,image/png,image/webp" hidden>
+        <div class="links"><button id="calSingle" aria-pressed="false">导入旧样张 · 兼容旧单张</button><button id="calDual" hidden aria-pressed="true">返回双张精校</button></div>
+        </div>
         <p id="calStatus" class="hint" role="status"></p>
         <div class="links" id="calManage"><button id="calUndo" hidden>撤销上次校准</button><button id="calClear" hidden>移除此纸型校准</button></div>
       </div>
@@ -507,6 +526,10 @@
     <div class="sheetBody" id="preview" hidden>
       <img id="full" alt="标签打印大图">
       <p class="hint" id="dimensions"></p>
+      <p class="hint" id="borderNote" role="status" hidden></p>
+      <button class="log-link" id="borderReview" hidden>预览外框安全调整</button>
+      <div class="pair" id="borderChoice" hidden><button id="borderCancel">保留原稿</button><button id="borderApply" class="primary">应用到编辑稿</button></div>
+      <div class="pair" id="borderDone" hidden><button id="borderUndo">撤销外框调整</button><button id="borderEdit" class="primary">查看编辑稿</button></div>
       <button class="primary" id="download"><svg><use href="#ic-export"/></svg>保存 PNG 图片</button>
     </div>
     <div class="sheetBody" id="designForm" hidden>

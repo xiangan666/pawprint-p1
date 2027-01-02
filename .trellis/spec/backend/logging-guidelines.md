@@ -8,7 +8,7 @@
 
 ## 允许记录
 
-- `event` 的固定枚举：迁移、界面、画布、AI、校准、Ubuntu 各组（`START_READY`、`UPGRADE_STEP`、`JS_ERROR`、`SAVE`、`CAL_ERROR`、`WORKSPACE` 等，完整列表在 `MaintenanceLog.java` 的 switch 里）；格式为 `[组] CODE #计数`。
+- `event` 的固定枚举：迁移、界面、画布、AI、校准各组（`START_READY`、`UPGRADE_STEP`、`JS_ERROR`、`SAVE`、`CAL_ERROR` 等，完整列表在 `MaintenanceLog.java` 的 switch 里）；格式为 `[组] CODE #计数`。原生 `[迁移] VAULT_DEFERRED` 仅表明密文暂不可读，不代表密钥已丢失。
 - `outcome` 的固定 type：`aiDocument`、`aiPicture`、`aiExport`、`templateFile`、`artwork`、`gapPhoto`、`calibrationPhoto`、`result`、`error`、`aiConfig`、`aiReply`、`updates`；只保留 request id 与成功/失败状态。
 - `record`：只接受 `root`、`upgrading`、`aiprefs`、`aichats`、`myparts`，其他名字折叠成 `document`。新增持久化 key 如需出现在日志里，加到白名单并测试。
 - `fault`：异常类名 + 最多 5 个 `net.pawprint.p1.` / `com.dothantech.` 栈帧，不含 message。
@@ -16,7 +16,7 @@
 
 ## 禁止记录（任何形式，包括异常 message、堆栈局部、toast 原文）
 
-- API Key、搜索 Key、Authorization/Cookie、密码、令牌、密钥别名或 KeyStore 内容。
+- API Key、搜索 Key、Authorization/Cookie、密码、令牌、密钥别名或 KeyStore 内容；MCP 会话头、票据、调用参数、预览和结果全文。
 - 用户内容：标签文字、图片、画布/模板/元素数据、聊天与 AI 提示词/回复、搜索词、文件名/模板名/画布名、元素库内容、命令与输出、文件内容。
 - 标识：蓝牙 MAC、序列号、Android ID、Wi‑Fi SSID/BSSID、账号、绝对路径。
 - 网络详情：自定义 AI endpoint、查询串、`AiSearch` 结果链接、供应商响应体/HTML。

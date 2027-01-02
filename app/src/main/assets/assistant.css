@@ -86,7 +86,12 @@
 #aiPanel textarea.memory-text {min-height:126px;max-height:36vh;line-height:1.55;font-size:14px}
 #aiAssistHint {background:var(--peach);color:var(--warm);padding:6px 10px;font-size:12px;border-radius:15px;display:flex;width:100%;margin-bottom:4px}
 #aiAssistHint svg {width:14px;height:14px}
+.attachment-actions {display:flex;align-items:center;gap:6px;margin-bottom:3px}
+.attachment-actions button {border-radius:12px;min-height:34px;gap:4px;padding:5px 9px;font-size:13px;color:var(--accent);background:var(--tint);flex:none}
+.attachment-actions button svg {width:16px;height:16px}
+.attachment-actions small {font-size:11px;color:var(--muted);line-height:1.25;overflow-wrap:anywhere}
 #aiAttachList {display:flex;gap:7px;overflow-x:auto;overscroll-behavior:contain;padding:3px 0 7px}
+@media(max-height:510px){.attachment-actions button {min-height:27px;padding:2px 7px}#aiRequest.expanded #aiPrompt {min-height:23vh;max-height:23vh}}
 .attachment {background:var(--soft);padding:3px;display:flex;border-radius:11px;flex:none;align-items:center}
 .preview-file {padding:0 4px;max-width:170px;font-size:12px}.preview-file span {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .preview-file img {width:32px;height:32px;object-fit:cover;border-radius:8px}
@@ -188,6 +193,7 @@
 @media(max-width:342px) {.ai-modes svg {display:none}.ai-modes button {padding-inline:8px}#aiIdeas {gap:7px}#aiIdeas b {font-size:13px}#aiIdeas small {font-size:10px}.chatting .sheetHead>button {width:34px}.ai-range button {padding:4px 7px}.hero-type p {max-width:158px}.chat-aside {width:96%;padding-inline:10px}}
 @media(max-height:670px) {#aiWelcome {padding-top:10px}.ai-hero {min-height:123px;margin-bottom:7px}.ai-hero img {max-width:132px}#aiFooter {padding:4px}#aiIdeas button {min-height:65px}}
 @media(max-height:475px) {
+  #aiRequest.choosing-scope #aiPickers,#aiRequest.choosing-scope #aiAttachList {display:none}
   .chatting .sheetHead {min-height:47px;padding-block:2px}.chatting #sheetTitle {font-size:14px}#aiConfigure {height:19px}
   .chat-foot,#aiAssistHint {display:none}#aiRequest {padding:3px 8px 5px;border-radius:18px;margin-block:4px}
   #aiPrompt {min-height:30px;max-height:15vh;padding:3px 0;font-size:15px}.ai-writing {margin-bottom:2px}#aiExpand {height:29px}

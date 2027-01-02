@@ -184,6 +184,9 @@ h2 { font-size:19px; font-weight:850; }
 #calPanel .hint { line-height:1.6; }
 #calReview .hint { margin-top:7px; line-height:1.5; }
 #calPanel .pair { margin-top:12px; }
+#calMeasure { margin-top:12px; padding:14px; background:#fff5ee; border-radius:16px; }
+#calMeasure input { min-width:0; width:100%; }
+#calDelta.problem { color:#a33832; }
 @media (max-height:760px) {
   #calReview .cal-measure div { padding:6px 2px; }
   #calReview .hint { margin-top:6px; line-height:1.45; }

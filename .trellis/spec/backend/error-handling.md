@@ -18,17 +18,17 @@
 
 ## 未知结果不是成功
 
-- 蓝牙打印、文件导出、安装、Termux 命令都有“已发出但未确认”的状态。成功必须有匹配的回执：
+- 蓝牙打印、文件导出、安装和 MCP 交接都有“已发出但未确认”的状态。成功必须有匹配的回执：
   - `P1Printer` 只在任务完成且 `session/job/pageKey` 匹配时回成功；超时、断连、取消按未知处理，界面提示检查出纸后再由用户决定。
   - 更新下载完成后还要过 SHA-256、大小、包名、versionCode、签名；交给系统安装器后不等于已安装，以系统结果/重新打开后的版本为准。
-  - Termux 命令必须带完成标记 `PawPrint:command-finished` 才算结果完整；超时提示“执行结果未知，请先核对环境，不要重复提交”。
+  - MCP `pending_confirmation` 等待手机确认，`submitted` 仅表示提交，`user_action_required` 需要用户继续。超时先查原会话 `result` 和实物，不能换编号自动重试。
 - 取消后的迟到成功/失败一律忽略（检查 active/request/generation）。
-- 不要自动重试会产生副作用的操作（打印、安装、任意 shell 命令、迁移）；只允许幂等的读取/检查重试，并受时间与次数上限约束（如 `PrinterLink.retry`）。
+- 不要自动重试会产生副作用的操作（打印、安装、MCP 写入、迁移）；只允许幂等的读取/检查重试，并受时间与次数上限约束（如 `PrinterLink.retry`）。
 
 ## 失败时保住旧数据
 
 - 新记录 → 新索引 → `root` 的顺序发布；`root` 前失败回滚本次未发布记录，读取失败后 `blocked=true` 禁止保存（详见 `storage-guidelines.md`）。
-- 迁移转换/验证失败保留旧数据与 `upgrading`；`finishUpgrade` 写盘失败恢复旧 `configBuild`/`studio`。
+- 转换或验证失败按 `upgrading` 恢复旧数据，恢复未完成时保留日志。`finishUpgrade` 写盘失败还原 `configBuild`、`studio` 和 `aiUpgradePending`。仅旧 AI 密文读取阶段的密钥异常可延后，不能吞掉文件或格式错误，见[存储与迁移](./storage-guidelines.md)。
 - 更新校验失败删除临时包，不动当前安装。
 - 清理旧文件失败不影响主操作成功，但要记固定日志，之后可再清。
 

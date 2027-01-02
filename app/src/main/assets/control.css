@@ -1,5 +1,11 @@
-/* Maintenance, settings and workspace controls */
-#upgrading,#ubuntuWork {position:fixed;inset:0;z-index:110;overflow:auto;background:var(--cream);overscroll-behavior:contain}
+/* Maintenance and settings controls */
+#mcpPage {padding:8px 4px 18px}
+#mcpPage .hint {line-height:1.6;margin:10px 0}
+#mcpAddress {user-select:text;-webkit-user-select:text;overflow-wrap:anywhere;font:14px monospace;padding:12px;background:#fff6ec;border-radius:12px}
+#mcpPage .primary {width:100%}
+#mcpPage .links {display:flex;justify-content:space-between;flex-wrap:wrap;margin-top:12px}
+#mcpPage #mcpStop {color:#a02f23}
+#upgrading {position:fixed;inset:0;z-index:110;overflow:auto;background:var(--cream);overscroll-behavior:contain}
 #upgrading {display:flex;text-align:center;padding:24px 12px;background:radial-gradient(circle at 50% 35%,#ffe6db,transparent 64%),#fff9f2}
 #upgrading>div {width:min(100%,390px);margin:auto;padding:22px 17px;background:#ffffffeb;border-radius:26px;box-shadow:0 10px 40px #ac53451a}
 #upgrading img {display:block;margin:0 auto 15px;width:min(96px,20vh);animation:upgrade-float 1.6s ease-in-out infinite alternate}
@@ -19,7 +25,7 @@
 #settingsHome button+button {margin-top:6px}#settingsHome span {flex:1;white-space:normal;line-height:1.4;min-width:0}
 #settingsHome small {display:block;color:#886860;font-size:12px;font-weight:400;margin-top:3px}
 #settingsHome svg:first-child {width:37px;height:37px;padding:9px;border-radius:13px;color:#bd465e;background:#ffe6e9}
-#settingsHome :is(#toAI,#toUbuntu) svg:first-child {color:#247865;background:#dbf1e7}
+#settingsHome #toAI svg:first-child {color:#247865;background:#dbf1e7}
 #settingsHome :is(#toLogs,#toAbout) svg:first-child {color:#a26434;background:#ffebd4}
 #settingsHome svg:last-child {width:15px;color:#b68980}#modelPage .row span {font-size:12px}
 .log-filter {display:flex;align-items:center;gap:6px;margin:12px 0 8px}.log-filter input[type=search] {flex:1}
@@ -31,23 +37,4 @@
 .source-line .ai-caption {margin:0;font-size:12px}.source-btn {font-size:12px;padding:5px 8px;min-height:30px;border-radius:13px}.source-btn svg {width:14px;height:14px}
 #aiPopBody .prompt-field {font:inherit;font-size:15px;background:var(--paper);color:var(--ink);padding:11px;border-radius:13px;width:100%;border:1px solid var(--line);resize:vertical;line-height:1.55;margin:8px 0}
 .prompt-templates>div {display:flex;gap:7px;align-items:center}#aiPopBody .prompt-templates .menu-item+button {width:auto;color:var(--warning)}
-.linux-card {padding:17px 18px;border-radius:19px;color:#fff;background:linear-gradient(115deg,#313044,#743b56 70%,#994743)}
-.linux-card small {font-size:12px;color:#ffddc5}.linux-card h3 {margin:6px 0;font-size:23px}#linuxState {font-size:13px;line-height:1.55}
-#termResult,#transcript {font:13px/1.58 monospace;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;min-height:80px;max-height:37vh;border-radius:14px;background:#1b2331;color:#daffeb;padding:13px;margin:0;user-select:text}
-#termStop {min-height:40px;color:var(--berry)}
-#ubuntuWork {--surface:white;--soft:#eeedf9;--action:#534587;--sub:#6c657c;--brand:#4c467c;display:flex;flex-direction:column;background:var(--surface);color:#2c2940;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
-#ubuntuWork>* {width:min(100%,760px);margin:0 auto;padding:7px 14px}.term-row {display:flex;gap:6px;align-items:center}
-#ubuntuWork button {background:var(--soft);color:var(--action);padding:0 12px;border-radius:12px;min-height:40px;font-size:14px}
-#termTitle {flex:1;margin:0 6px;text-align:center;text-overflow:ellipsis;white-space:nowrap;overflow:hidden}
-#ubuntuWork>.term-row:nth-child(2) button {flex:1}#ubuntuWork :is(button[aria-pressed=true],#termRun,#projectSave) {background:var(--brand);color:white}
-#ubuntuWork #workStop {color:white;background:#c44758}#ubuntuWork #workState {background:var(--soft);font-size:13px;line-height:1.55;color:var(--action);overflow-wrap:anywhere}
-#ubuntuWork #workState:empty {display:none}#ubuntuWork #termBody {flex:1;overflow:auto;padding-bottom:26px;overscroll-behavior:contain}
-#termBody>* {margin:0 0 10px}#termBody .term-row {flex-wrap:wrap}#termBody .term-row button,#projectName {flex:1}
-#termBody :is(input:not([type=checkbox]),textarea) {font:14px/1.55 monospace;border:1px solid var(--sub);color:inherit;background:var(--surface);border-radius:12px;padding:9px 11px;min-width:0}
-#termBody textarea {resize:vertical;display:block;width:100%}#termBody #termText {min-height:75px}#termBody #projectEditor {min-height:135px}
-#projectFiles {display:grid;gap:5px}#ubuntuWork #projectFiles button {justify-content:flex-start;text-align:left;white-space:normal;overflow-wrap:anywhere;padding-block:9px}
-#projectPath,#termSource,#termConsent {font-size:13px;line-height:1.6;overflow-wrap:anywhere;color:var(--sub)}#projectPath {font-family:monospace}
-#termConsent {display:flex;align-items:flex-start;gap:8px;padding:10px;border-radius:13px;background:var(--soft);color:var(--action)}#termAuto {width:20px;height:20px;flex:none;accent-color:var(--brand)}
-@media(prefers-color-scheme:dark){#ubuntuWork {--surface:#171622;--action:#ddd3ff;--soft:#2c2842;--sub:#c1bbd4;--brand:#6557a6;color:#eeeafa;color-scheme:dark}}
-@media(max-width:380px){#aiWeb {width:28px}#aiOptions summary {gap:1px;padding:0}.compose-row {gap:4px}.ai-modes button {padding-inline:5px}#settingsHome button {padding-inline:9px;gap:9px}#settingsPreview {font-size:12px;padding-inline:8px}#ubuntuWork button {padding-inline:9px;font-size:13px}}
-@media(max-height:420px){#ubuntuWork>* {padding-block:3px}#ubuntuWork button {min-height:31px}#ubuntuWork #workState {max-height:44px;overflow:auto}}
+@media(max-width:380px){#aiWeb {width:28px}#aiOptions summary {gap:1px;padding:0}.compose-row {gap:4px}.ai-modes button {padding-inline:5px}#settingsHome button {padding-inline:9px;gap:9px}#settingsPreview {font-size:12px;padding-inline:8px}}

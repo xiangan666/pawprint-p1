@@ -37,7 +37,7 @@ import android.widget.FrameLayout;
 import org.json.JSONException;
 import org.json.JSONObject;
 import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
+import java.io.BufferedInputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
@@ -55,10 +55,12 @@ import java.util.concurrent.Executors;
 public final class MainActivity extends Activity {
     private static final int ACCESS = 301, EXPORT = 302, EXPORT_LOG = 303, FIRST_PICKER = 304;
     private static final long MAX_JS_INTEGER = (1L << 53) - 1;
-    private static final String PROFILE = "爪印工坊 v1.5.0 · LPAPI 2.2.20261021 · Android API " + Build.VERSION.SDK_INT;
+    static final String PREFERENCES = "pawprint";
+    private static final String PROFILE = "爪印工坊 v1.6.1 · LPAPI 2.2.20261021 · Android API " + Build.VERSION.SDK_INT;
     private int nextPickerCode = FIRST_PICKER;
     private PhotoRequest pendingPhoto;
     private volatile ChatFile pendingChat;
+    private AiPdf.PageChoice pdfChoice;
     private volatile TemplateRequest pendingTemplate;
     private volatile int pageGeneration;
     private static final String ORIGIN = "file:///android_asset/";
@@ -66,7 +68,8 @@ public final class MainActivity extends Activity {
     private final ExecutorService templateIO = Executors.newSingleThreadExecutor();
     private final AppUpdates updates = new AppUpdates(this, this::send, this::log);
     private final AiBridge ai = new AiBridge(this, this::send, this::log);
-    private final UbuntuBridge ubuntu = new UbuntuBridge(this, this::send, this::log);
+    private final McpBridge mcp = new McpBridge(this, this::mcpStatus, this::prepareMcpCall);
+    private Boolean aiConfigured;
     private ShelfFiles shelf;
     private WebView page;
     private P1Printer printer;
@@ -80,7 +83,7 @@ public final class MainActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         if (state != null) nextPickerCode = state.getInt("nextPickerCode", FIRST_PICKER);
-        storage = getSharedPreferences("pawprint", MODE_PRIVATE);
+        storage = getSharedPreferences(PREFERENCES, MODE_PRIVATE);
         shelf = new ShelfFiles(new File(getFilesDir(), "shelf"));
         history = new MaintenanceLog(new File(getNoBackupFilesDir(), "maintenance"));
         recording = storage.getBoolean("recording", true);
@@ -131,11 +134,12 @@ public final class MainActivity extends Activity {
             @Override public void onPageStarted(WebView view, String url, Bitmap icon) {
                 pageGeneration++;
                 pageLoaded = false;
-                ubuntu.reset();
+                mcp.reset();
+                aiConfigured = null;
                 updates.reset();
                 ai.reset();
                 pendingPhoto = null;
-                pendingChat = null;
+                resetChatFile();
                 pendingTemplate = null;
             }
             @Override public void onPageFinished(WebView view, String url) { log("[启动] WebView 资源已载入 #" + pageGeneration); }
@@ -168,23 +172,37 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public boolean hasPreviousData() {
             return storage.contains("studio") || storage.contains("recording") || storage.contains("lastTrace") || AiStore.exists(MainActivity.this);
         }
-        @JavascriptInterface public boolean upgradeAi() {
-            if (previousBuild() >= buildNumber()) return false;
-            try { AiStore.migrate(MainActivity.this); return true; }
-            catch (java.security.GeneralSecurityException | IOException | RuntimeException e) {
-                log("[迁移] ERROR VAULT " + MaintenanceLog.fault(e));return false;
+        private String vaultStage;
+        @JavascriptInterface public boolean aiUpgradePending() { return storage.getBoolean(AiStore.PENDING, false); }
+        @JavascriptInterface public String upgradeAi() {
+            vaultStage = "invalid";
+            if (previousBuild() >= buildNumber()) return vaultStage;
+            try {
+                vaultStage = AiStore.migrate(MainActivity.this) ? "ready" : "deferred";
+                if ("deferred".equals(vaultStage)) log("[迁移] VAULT_DEFERRED");
             }
+            catch (java.security.GeneralSecurityException | IOException | RuntimeException e) {
+                log("[迁移] ERROR VAULT " + MaintenanceLog.fault(e));
+            }
+            return vaultStage;
         }
         @JavascriptInterface public boolean finishUpgrade() {
             // Called only after the new root and its dependent records have been verified.
             int target = buildNumber(), last = previousBuild();
-            if (target <= last) return false;
+            if (target <= last || "invalid".equals(vaultStage) || (vaultStage == null && (last > 0 || hasPreviousData()))) return false;
             String old = storage.getString("studio", null);
-            if (storage.edit().remove("studio").putInt("configBuild", target).commit()) {
+            boolean pending = aiUpgradePending();
+            SharedPreferences.Editor next = storage.edit().remove("studio").putInt("configBuild", target);
+            if ("deferred".equals(vaultStage)) next.putBoolean(AiStore.PENDING, true);
+            else next.remove(AiStore.PENDING);
+            vaultStage = null;
+            if (next.commit()) {
                 log("[迁移] COMMIT " + last + " → " + target);return true;
             }
             // SharedPreferences updates the memory cache even on a failed disk write.
-            storage.edit().putInt("configBuild", last).putString("studio", old).commit();
+            SharedPreferences.Editor rollback = storage.edit().putInt("configBuild", last).putString("studio", old);
+            if (pending) rollback.putBoolean(AiStore.PENDING, true); else rollback.remove(AiStore.PENDING);
+            rollback.commit();
             return false;
         }
         @JavascriptInterface public String read() { return previousBuild() < buildNumber() ? storage.getString("studio", "{}") : "{}"; }
@@ -204,6 +222,18 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public boolean shelfRemove(String key) {
             if ("root".equals(key) && (previousBuild() >= buildNumber() || shelf.get("upgrading") == null || shelf.get("upgrading").isEmpty())) return false;
             return shelf.remove(key);
+        }
+        @JavascriptInterface public boolean mcpValid(double request) {
+            return !destroyed && pageLoaded && mcp.valid(request);
+        }
+        @JavascriptInterface public boolean mcpAlive(String client) {
+            return !destroyed && pageLoaded && mcp.alive(client);
+        }
+        @JavascriptInterface public boolean mcpForeground() {
+            return !destroyed && pageLoaded && mcp.foreground();
+        }
+        @JavascriptInterface public boolean mcpReply(double request, String json) {
+            return !destroyed && pageLoaded && mcp.reply(request, json);
         }
         @JavascriptInterface public void post(String json) {
             if (json == null || json.length() > 16 * 1024 * 1024) return;
@@ -279,6 +309,16 @@ public final class MainActivity extends Activity {
 
     private void send(String type, Object... fields) {
         if (destroyed) return;
+        if ("aiConfig".equals(type)) {
+            // 只复用本页已成功加载的配置状态，查询 MCP 状态不访问凭据或配置文件。
+            Boolean configured = null;
+            for (int i = 0; i + 1 < fields.length; i += 2) {
+                if ("error".equals(fields[i]) && !"".equals(fields[i + 1])) { configured = null; break; }
+                if ("configured".equals(fields[i]) && fields[i + 1] instanceof Boolean) configured = (Boolean) fields[i + 1];
+            }
+            aiConfigured = configured;
+            if (pageLoaded) mcp.status(0);
+        }
         String diagnostic = MaintenanceLog.outcome(type, fields);
         if (diagnostic != null) log(diagnostic);
         if ("trace".equals(type) && recording && !"".equals(fields[1])) {
@@ -298,6 +338,22 @@ public final class MainActivity extends Activity {
         return "window.pawEvent && window.pawEvent(" + safe + ")";
     }
 
+    private void mcpStatus(long request, boolean running, int port, boolean foreground, String error) {
+        send("mcpStatus", "request", request, "running", running, "port", port, "foreground", foreground,
+                "recording", recording, "aiConfigured", aiConfigured, "error", error);
+    }
+
+    private Runnable prepareMcpCall(long request, String client, String tool, String args) {
+        int generation = pageGeneration;
+        if (destroyed || !pageLoaded) return null;
+        String script = eventScript("mcpCall", "request", request, "client", client, "tool", tool, "args", args);
+        if (script == null) return null;
+        return () -> {
+            if (!destroyed && pageLoaded && generation == pageGeneration && mcp.valid(request))
+                page.evaluateJavascript(script, null);
+        };
+    }
+
     private void handle(String json) {
         try {
             JSONObject msg = new JSONObject(json);
@@ -305,13 +361,14 @@ public final class MainActivity extends Activity {
             if (action.matches("pickCalibration|pickGap|pickArtwork|aiPicture|aiDocument|aiExport|importTemplate|exportTemplate|export"))
                 log("[文件] BEGIN " + action + " #" + msg.optLong("request"));
             switch (msg.getString("action")) {
-                case "ubuntu": ubuntu.handle(msg); break;
                 case "scan": scan(true); break;
                 case "stop": printer.stopScan(); break;
                 case "connect": printer.connect(msg.getInt("id"), msg.getInt("search")); break;
                 case "disconnect": printer.disconnect(); break;
-                case "sync": pageLoaded = true;printer.state(); break;
+                case "sync": pageLoaded = true;printer.state();mcp.status(0);break;
                 case "battery": printer.battery(true); break;
+                case "mcpStart": case "mcpStop": case "mcpRotate": case "mcpToken": case "mcpStatus":
+                    mcp.handle(action, requestId(msg), msg.opt("tools"), pageLoaded); break;
                 case "aiConfig": ai.config(requestId(msg), Boolean.TRUE.equals(msg.opt("edit"))); break;
                 case "aiSelect": ai.select(requestId(msg), msg.getString("profile")); break;
                 case "aiSource":
@@ -339,6 +396,7 @@ public final class MainActivity extends Activity {
                 case "record":
                     recording = msg.getBoolean("enabled");
                     storage.edit().putBoolean("recording", recording).apply();
+                    mcp.status(0);
                     if (recording) log("[记录恢复] " + PROFILE);
                     showLogs();
                     break;
@@ -346,13 +404,23 @@ public final class MainActivity extends Activity {
                 case "location": startActivity(new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)); break;
                 case "permissions": startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                         Uri.parse("package:" + getPackageName()))); break;
-                case "probe": printer.print(null, LabelSpec.probe(msg.getInt("w"), msg.getInt("h"))); break;
+                case "probe":
+                    LabelSpec probe = LabelSpec.probe(msg.getInt("w"), msg.getInt("h"));
+                    if (msg.has("job")) {
+                        int job = printNumber(msg, "job", -32767, -1);
+                        int session = printNumber(msg, "session", 1, Integer.MAX_VALUE);
+                        int pageKey = printNumber(msg, "pageKey", 2, 65534);
+                        int epoch = printNumber(msg, "epoch", 0, Integer.MAX_VALUE);
+                        if (pageKey != -2 * job) throw new IllegalArgumentException("probe job");
+                        printer.print(null, probe, job, session, pageKey, epoch);
+                    } else printer.print(null, probe);
+                    break;
                 case "pickCalibration": pickPhoto(msg, "calibrationPhoto"); break;
                 case "pickGap": pickPhoto(msg, "gapPhoto"); break;
                 case "pickArtwork": pickPhoto(msg, "artwork"); break;
                 case "importTemplate": pickTemplate(msg, false); break;
                 case "exportTemplate": pickTemplate(msg, true); break;
-                case "calibrationPrint": output(msg); break;
+                case "verificationPrint": case "calibrationPrint": output(msg); break;
                 case "print": case "export": output(msg); break;
             }
         } catch (SecurityException e) {
@@ -400,7 +468,6 @@ public final class MainActivity extends Activity {
 
     @Override public void onRequestPermissionsResult(int code, String[] names, int[] results) {
         super.onRequestPermissionsResult(code, names, results);
-        if (code == UbuntuBridge.PERMISSION_REQUEST) { if (!destroyed) ubuntu.permissionResult();return; }
         if (code == ACCESS && !destroyed) {
             try { scan(false); } catch (RuntimeException | LinkageError e) {
                 log("[初始化异常] " + MaintenanceLog.fault(e));
@@ -409,8 +476,17 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private static int printNumber(JSONObject msg, String key, int min, int max) {
+        Object raw = msg.opt(key);
+        if (!(raw instanceof Number)) throw new IllegalArgumentException("print id");
+        int value = ((Number) raw).intValue();
+        if (value < min || value > max || value != ((Number) raw).doubleValue()) throw new IllegalArgumentException("print id");
+        return value;
+    }
+
     private void output(JSONObject msg) throws JSONException {
-        boolean calibrating="calibrationPrint".equals(msg.getString("action"));
+        boolean verifying="verificationPrint".equals(msg.getString("action"));
+        boolean calibrating=verifying || "calibrationPrint".equals(msg.getString("action"));
         LabelSpec spec = calibrating ? LabelSpec.target(msg.getInt("w"),msg.getInt("h"),msg.getInt("gap100")) :
                 new LabelSpec(msg.getInt("w"), msg.getInt("h"), msg.getInt("copies"),
                 msg.getInt("density"), msg.getInt("speed"), msg.getInt("gap100"), msg.getInt("shiftDots"),
@@ -435,10 +511,13 @@ public final class MainActivity extends Activity {
         bitmap.setDensity(Bitmap.DENSITY_NONE);
         if (calibrating) {
             String kind = msg.getString("kind");
-            int job = msg.getInt("job");
-            if (job <= 0 || !("A".equals(kind) || "B".equals(kind))) throw new IllegalArgumentException("target");
-            log("[位置校准] " + kind + " 样张 1 张，无旧补偿");
-            printer.print(bitmap, spec, job, msg.getInt("session"));
+            int job = printNumber(msg, "job", 1, Integer.MAX_VALUE);
+            int session = printNumber(msg, "session", 1, Integer.MAX_VALUE);
+            if (!(verifying ? "V".equals(kind) : "A".equals(kind) || "B".equals(kind)))
+                throw new IllegalArgumentException("target");
+            log(verifying ? "[位置校准] 居中验证 1 张，SDK 偏移为零" : "[位置校准] " + kind + " 样张 1 张，无旧补偿");
+            if (msg.has("epoch")) printer.print(bitmap, spec, job, session, 0, printNumber(msg, "epoch", 0, Integer.MAX_VALUE));
+            else printer.print(bitmap, spec, job, session);
             return;
         }
         if (msg.optBoolean("corrected")) log("[位置校准] 已应用，点阵补偿 X="+
@@ -556,7 +635,10 @@ public final class MainActivity extends Activity {
         try (Cursor cursor = getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
             if (cursor != null && cursor.moveToFirst()) {
                 String name = cursor.getString(0);
-                if (name != null) return name.substring(0, Math.min(100, name.length()));
+                if (name != null) {
+                    name = name.replaceAll("[\\p{Cntrl}\\u202a-\\u202e\\u2066-\\u2069/\\\\]", "_").trim();
+                    return name.length() > 100 ? name.substring(0, 79) + "…" + name.substring(name.length() - 20) : name;
+                }
             }
         } catch (RuntimeException ignored) { /* use the selection ordinal */ }
         return "";
@@ -635,18 +717,52 @@ public final class MainActivity extends Activity {
                     .addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_LOCAL_ONLY, true);
             if (writing) pick.setType("text/markdown").putExtra(Intent.EXTRA_TITLE,"PawPrint-" + id + ".md")
                     .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
-            else pick.setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"text/*", "application/json", "application/xml"})
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            // Providers may label CSV, Markdown or Office files as binary. Validate content locally.
+            else pick.setType("*/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             startActivityForResult(pick, job.code);
         } catch (RuntimeException e) { chatFileReply(job, "", "", "打不开系统文件选择器"); }
     }
 
     private void chatFileReply(ChatFile job, String name, String text, String error) {
+        chatFileReply(job, name, text, "", error);
+    }
+
+    private void chatFileReply(ChatFile job, String name, String text, String jpeg, String error) {
         runOnUiThread(() -> {
             if (pendingChat != job || destroyed) return;
-            pendingChat = null;
-            send(job.event, "request", job.id, "name", name, "text", text, "error", error);
+            resetChatFile();
+            send(job.event, "request", job.id, "name", name, "text", text, "jpeg", jpeg, "error", error);
         });
+    }
+
+    private void resetChatFile() {
+        pendingChat = null;
+        if (pdfChoice != null) { pdfChoice.close(); pdfChoice = null; }
+    }
+
+    private void choosePdfPage(ChatFile job, String name, AiPdf pdf) {
+        if (destroyed || isFinishing() || pendingChat != job) { pdf.close(); return; }
+        try {
+            pdfChoice = pdf.choose(this, index -> {
+                if (job != pendingChat) { pdf.close(); return; }
+                pdfChoice = null;
+                if (index < 0) {
+                    pdf.close();
+                    chatFileReply(job, "", "", "已取消 PDF 选页");
+                    return;
+                }
+                templateIO.execute(() -> {
+                    try (AiPdf chosen = pdf) {
+                        if (job == pendingChat) chatFileReply(job, name + " · 第 " + (index + 1) + " 页", "", chosen.jpeg(index), "");
+                    } catch (IOException | RuntimeException | OutOfMemoryError e) {
+                        chatFileReply(job, "", "", "PDF 页图生成失败，请换一页或改用截图");
+                    }
+                });
+            });
+        } catch (RuntimeException e) {
+            pdf.close();
+            chatFileReply(job, "", "", "无法打开 PDF 选页，请重新选择");
+        }
     }
 
     private void transferChat(ChatFile job, Uri uri) {
@@ -661,20 +777,24 @@ public final class MainActivity extends Activity {
                 chatFileReply(job, "", "", "");
                 return;
             }
-            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-            try (InputStream in = getContentResolver().openInputStream(uri)) {
-                if (in == null) throw new IOException();
-                int n; byte[] buffer = new byte[8192];
-                while ((n = in.read(buffer)) >= 0) {
-                    if (n == 0 || bytes.size() + n > 256 * 1024) throw new IOException();
-                    bytes.write(buffer, 0, n);
-                }
+            String name = displayName(uri);
+            InputStream source = getContentResolver().openInputStream(uri);
+            if (source == null) throw new IOException();
+            try (BufferedInputStream in = new BufferedInputStream(source)) {
+                if (job != pendingChat) return;
+                if (AiPdf.matches(in)) {
+                    try {
+                        AiPdf pdf = new AiPdf(getCacheDir(), in);
+                        runOnUiThread(() -> choosePdfPage(job, name.isEmpty() ? "PDF" : name, pdf));
+                    } catch (IOException | RuntimeException e) {
+                        chatFileReply(job, "", "", "无法打开 PDF，请确认未加密、文件完整且不超过 16 MiB");
+                    }
+                } else chatFileReply(job, name, AiDocument.read(name, in), "");
             }
-            String text = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes.toByteArray())).toString();
-            if (text.isEmpty() || text.indexOf('\0') >= 0) throw new IOException();
-            chatFileReply(job, displayName(uri), text, "");
+        } catch (AiDocument.Failure invalid) {
+            chatFileReply(job, "", "", invalid.getMessage());
         } catch (IOException | RuntimeException | OutOfMemoryError e) {
-            chatFileReply(job, "", "", job.text == null ? "请选择不超过 256 KiB 的 UTF-8 文本文件" : "对话保存失败，请检查存储空间");
+            chatFileReply(job, "", "", job.text == null ? "无法读取附件，请检查文件和存储空间" : "对话保存失败，请检查存储空间");
         }
     }
 
@@ -797,19 +917,21 @@ public final class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
-        log("[应用] 前台");ubuntu.foreground = true;
+        log("[应用] 前台");
         updates.foreground = true;
         ai.foreground = true;
+        mcp.foreground(true);
         printer.foreground(true);
         if (pageLoaded) handle("{\"action\":\"sync\"}");
     }
 
     @Override protected void onPause() {
-        log("[应用] 后台");ubuntu.foreground = false;
-        if(pageLoaded) send("ubuntuPause");
+        log("[应用] 后台");
         updates.foreground = false;
         ai.foreground = false;
+        mcp.foreground(false);
         printer.foreground(false);
+        if (pageLoaded) mcp.status(0);
         super.onPause();
     }
 
@@ -828,11 +950,11 @@ public final class MainActivity extends Activity {
     @Override protected void onDestroy() {
         log("[结束] 关闭应用会话，打印任务在途=" + printer.busy());
         destroyed = true;
+        mcp.close();
         pendingPhoto = null;
-        pendingChat = null;
+        resetChatFile();
         pendingTemplate = null;
         templateIO.shutdown();
-        ubuntu.close();
         updates.close();
         ai.close();
         printer.dispose();

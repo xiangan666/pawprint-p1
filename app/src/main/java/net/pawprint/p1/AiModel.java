@@ -36,18 +36,19 @@ final class AiModel {
     private static final Pattern ID = Pattern.compile("[^\\p{Cntrl}\\p{Cf}\\p{Zl}\\p{Zp}]{1,256}");
     private static final List<String> MANUAL = Collections.unmodifiableList(
             Arrays.asList("none", "minimal", "low", "medium", "high", "xhigh", "max"));
-    static final AiModel DEFAULT = new AiModel(0, 0, null, false, Collections.emptyList(), "", 0);
+    static final AiModel DEFAULT = new AiModel(0, 0, null, null, false, Collections.emptyList(), "", 0);
 
     // Zero/null/empty denotes an unknown limit, capability or default, not zero capacity.
     final int contextLimit, outputLimit, defaultBudget;
-    final Boolean reasoning;
+    final Boolean reasoning, vision;
     final boolean effortLevelsKnown;
     final List<String> efforts;
     final String defaultEffort;
 
-    private AiModel(int context, int output, Boolean reasoning, boolean known, List<String> efforts, String effort, int budget) {
+    private AiModel(int context, int output, Boolean vision, Boolean reasoning, boolean known, List<String> efforts, String effort, int budget) {
         contextLimit = context;
         outputLimit = output;
+        this.vision = vision;
         this.reasoning = reasoning;
         effortLevelsKnown = known;
         this.efforts = Collections.unmodifiableList(new ArrayList<>(efforts));
@@ -77,9 +78,31 @@ final class AiModel {
         return result;
     }
 
+    // 只信输入能力声明，不从模型名、输出格式或推理能力猜测。明确拒绝优先。
+    private static Boolean vision(List<Map<?, ?>> scopes) {
+        Boolean supported = null;
+        for (Map<?, ?> scope : scopes) {
+            for (String key : new String[]{"vision", "supports_vision"}) {
+                Object flag = scope.get(key);
+                if (flag instanceof Map) flag = map(flag).get("supported");
+                if (Boolean.FALSE.equals(flag)) return false;
+                if (Boolean.TRUE.equals(flag)) supported = true;
+            }
+            Object input = scope.get("input_modalities");
+            if (!(input instanceof List)) continue;
+            List<?> types = (List<?>) input;
+            if (types.contains("image")) supported = true;
+            else if (types.size() == 1 && types.contains("text")) return false;
+        }
+        return supported;
+    }
+
     private static AiModel from(Map<?, ?> model, AiRelay.Protocol protocol) {
         List<Map<?, ?>> scopes = Arrays.asList(model, map(model.get("metadata")), map(model.get("limits")),
                 map(model.get("capabilities")), map(model.get("top_provider")), map(model.get("model_info")));
+        List<Map<?, ?>> inputs = new ArrayList<>(scopes);
+        inputs.add(map(model.get("architecture")));
+        Boolean vision = vision(inputs);
         int context = number(scopes, MIN_CONTEXT, MAX_CONTEXT, "context_length", "context_window",
                 "max_context_length", "context_tokens", "max_input_tokens");
         int output = number(scopes, 1, MAX_OUTPUT, "max_output_tokens", "max_completion_tokens", "max_tokens");
@@ -96,7 +119,7 @@ final class AiModel {
                 Object declaration = scope.get(name);
                 Object flag = declaration instanceof Map ? map(declaration).get("supported") : declaration;
                 if (Boolean.FALSE.equals(flag) || "false".equals(flag))
-                    return new AiModel(context, output, false, true, Collections.emptyList(), "", 0);
+                    return new AiModel(context, output, vision, false, true, Collections.emptyList(), "", 0);
                 if (Boolean.TRUE.equals(flag) || "true".equals(flag)) supported = true;
             }
         }
@@ -130,7 +153,7 @@ final class AiModel {
         Object params = model.get("supported_parameters");
         if (params instanceof List && (messages ? ((List<?>) params).contains("thinking") || ((List<?>) params).contains("budget_tokens")
                 : ((List<?>) params).contains("reasoning") || ((List<?>) params).contains("reasoning_effort"))) supported = true;
-        return new AiModel(context, output, supported, known, choices, effort, budget);
+        return new AiModel(context, output, vision, supported, known, choices, effort, budget);
     }
 
     private static Map<?, ?> map(Object value) {
@@ -210,6 +233,7 @@ final class AiModel {
         out.writeUTF(defaultEffort);
         out.writeInt(defaultBudget);
         out.writeBoolean(effortLevelsKnown);
+        if (vision != null) out.writeBoolean(vision);
     }
 
     static AiModel read(DataInputStream in, int version) throws IOException {
@@ -225,15 +249,19 @@ final class AiModel {
         String effort = in.readUTF();
         int budget = in.readInt();
         int known = version >= 3 ? in.readUnsignedByte() : choices.isEmpty() && flag != 0 ? 0 : 1;
+        int image = version >= 4 ? in.readUnsignedByte() : -1;
+        if (image > 1) throw new IOException();
         if (known > 1 || (!choices.isEmpty() && known == 0) || !effort.equals(level(effort))
                 || (!effort.isEmpty() && known == 1 && !choices.contains(effort))
                 || (flag == 0 && (!choices.isEmpty() || !effort.isEmpty() || budget != 0))
                 || (budget != 0 && (budget < 1024 || budget >= MAX_OUTPUT))) throw new IOException();
-        return new AiModel(context, output, flag < 0 ? null : Boolean.valueOf(flag == 1), known == 1, choices, effort, budget);
+        return new AiModel(context, output, image < 0 ? null : Boolean.valueOf(image == 1),
+                flag < 0 ? null : Boolean.valueOf(flag == 1), known == 1, choices, effort, budget);
     }
 
     boolean sameAs(AiModel other) {
         return contextLimit == other.contextLimit && outputLimit == other.outputLimit
+                && java.util.Objects.equals(vision, other.vision)
                 && java.util.Objects.equals(reasoning, other.reasoning) && effortLevelsKnown == other.effortLevelsKnown
                 && efforts.equals(other.efforts)
                 && defaultEffort.equals(other.defaultEffort) && defaultBudget == other.defaultBudget;

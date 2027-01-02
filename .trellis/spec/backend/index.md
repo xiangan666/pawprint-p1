@@ -4,7 +4,7 @@
 
 ## 项目概览
 
-爪印工坊 PawPrint P1 是给德佟印立方 P1 蓝牙标签机使用的 Android 应用。界面、画布数据和导入导出格式都在本地 WebView（`app/src/main/assets/`）里；原生层负责 Android 能力、输入校验、文件存储、BLE 打印、更新安装、AI 中转和 Ubuntu/Termux 集成。
+爪印工坊 PawPrint P1 是给德佟印立方 P1 蓝牙标签机使用的 Android 应用。界面、画布数据和导入导出格式都在本地 WebView（`app/src/main/assets/`）里；原生层负责 Android 能力、输入校验、文件存储、蓝牙打印、更新安装、附件提取、AI 中转和同机 MCP 传输。
 
 - 单模块、无 Gradle、无应用层第三方 Java 依赖；唯一原生库是 `scripts/fetch-sdk.py` 下载到 `app/libs/` 的打印 SDK，不入库。
 - minSdk 26 / targetSdk 35，Java 语言级别 8（`javac --release 8`）。
@@ -32,7 +32,7 @@
 | [networking-security.md](./networking-security.md) | 出网边界、WebView/Manifest 安全、更新校验 |
 | [ai-guidelines.md](./ai-guidelines.md) | AI 配置密文、原生编辑、中转协议与取消 |
 | [print-guidelines.md](./print-guidelines.md) | 标签规格、PNG 校验、任务身份、回执 |
-| [ubuntu-workspace.md](./ubuntu-workspace.md) | Termux 桥与文件操作约束 |
+| [local-mcp.md](./local-mcp.md) | 回环传输、会话与请求时限、工具授权和出纸回执 |
 | [quality-guidelines.md](./quality-guidelines.md) | 构建、测试、打包检查、版本号同步 |
 
 ## 质量门槛

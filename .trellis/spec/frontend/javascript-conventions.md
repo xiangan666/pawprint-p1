@@ -20,7 +20,7 @@
 ## 语法与写法
 
 - 目标是最新 Android System WebView 的经典脚本。按现有代码使用 `const/let`、箭头函数、模板字符串、可选链 `?.` 与空值合并 `??`；不要用 JSX、装饰器、类字段、顶层 await 等需要转译的语法。
-- 跟随所在文件的紧凑风格：4 空格基准、单引号、少分号/无多余空行是现有代码的写法；不要把无关代码重排成新风格。
+- 跟随所在文件的紧凑风格，常见为每级 2 空格、单引号、语句末尾分号；不要把无关代码重排成新风格。
 - 不改变 `PawDesign.copy`/克隆语义；设计对象不要原地跨画布共享。用户可见文案直接用简体中文，错误短句要能指导下一步。
 - 不使用 `eval`、`new Function`、`document.write`、`innerHTML/outerHTML/insertAdjacentHTML`；动态文本用 `textContent`，DOM 用 `make(tag,className,text)` 或 `createElement`，图标用 `icon(name)`/已有 `<symbol>`。属性用 `setAttribute`/`dataset`，不要拼 HTML。
 - 不访问 `localStorage`/`sessionStorage`（测试替身和旧数据除外，见 `state-management.md`）；不发起 `fetch`/XHR/WebSocket/动态 `import()`，CSP 也会拦截。
@@ -29,10 +29,10 @@
 ## 事件与异步
 
 - 原生请求统一用注入的 `post(action, payload)`（内部是 `native.post(JSON.stringify({action, ...payload}))`），长连接/选择器等回调由 `studio.js` 的 `window.pawEvent(evt)` 按 `type` 分发。新事件类型要在组合根接线。
-- 每个请求有唯一正安全整数 `request`（`++seq` 或 `Date.now()` 起始的单调序号），挂起对象记录 `request`、截止时间和上下文；回包先核对 `type`/`request`/会话/代次再处理，失败或过期不修改状态。
+- 选择器、配置、AI 等请求用正安全整数 `request`（如 `++seq`），回包核对 `type`、原请求及上下文，异步解码结束后再次核对。打印按 `session/job/pageKey` 匹配；MCP 原生调用号、客户端身份与确认单号不可互换。
 - 一个动作同时只允许一个进行中请求（尤其选图、聊天文件、模板导入、导出、打印、AI），用 `busy`/ticket 防止重复提交；重复点击只提示，不重复发。取消时递减/作废旧 ticket 并通知原生。
 - 异步 API 可返回 Promise 时在调用处 `then/catch`，UI 错误转成 `toast`/内联错误提示；纯规则函数用抛异常表达非法输入，由边界捕获并给固定提示。不要空 `catch`，也不要依赖 console 作为错误出口。
-- 页面离开/隐藏要收尾：`visibilitychange`/`pagehide` 时刷写会话、停止队列、取消未完成请求（参考 `chat.js`、`queue.js`、`gap-panel.js`、`ubuntu.js`）。定时器用 `setTimeout` 并在完成/取消时 `clearTimeout`。
+- 区分暂时隐藏和页面销毁。隐藏时停止后续出纸，不能丢掉系统选择器尚未返回的请求或停掉仍能响应的 MCP 普通编辑。`pagehide` 时 `mcp.js` 作废确认单。定时器可能暂停，执行副作用前还须验证时限和身份。
 
 ## 代码组织与审查
 

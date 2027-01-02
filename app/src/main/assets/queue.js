@@ -21,7 +21,19 @@
 
   window.PawQueue=({boards,prepare,context,confirmAction,deviceSheet,toast,post,busy,feed})=>{
     const mode=$('rangeMode'),input=$('pageNumbers'),summary=$('rangeSummary');
-    let batch=null,waiting=null,finishing=null,serial=0,revision=0;
+    let batch=null,waiting=null,finishing=null,serial=0,revision=0,version=boards.version();
+
+    // A range belongs to one revision of the workspace and one submission.
+    function resetRange() {
+      version=boards.version();revision++;mode.value='current';input.value='';
+    }
+    function selected(state) {
+      if(version!==boards.version()) resetRange();
+      const numbers=selection(state,mode.value,input.value);
+      if(!boards.printable()&&(mode.value==='current'||numbers.some(n=>state.boards[n-1].id===boards.id())))
+        throw Error('请先保存当前画布，或明确选择其他已保存页');
+      return numbers;
+    }
 
     function note(text='',problem=false) {
       $('queueInfo').hidden=!text;
@@ -32,21 +44,22 @@
     function refresh() {
       const state=boards.state(),{copies,sending}=context();
       mode.disabled=input.disabled=sending;
-      input.hidden=mode.value!=='custom';
       let numbers=[],error='';
-      try { numbers=selection(state,mode.value,input.value); }
+      try { numbers=selected(state); }
       catch(e) {error=e.message;}
+      input.hidden=mode.value!=='custom';
       const current=state.boards.findIndex(b=>b.id===state.printId)+1;
-      summary.textContent=error||`预览 ${current}/${state.boards.length} · 出纸 ${numbers.join(' → ')} · 共 ${numbers.length*copies} 张`;
+      const preview=boards.printable()?`预览 ${current}/${state.boards.length} · `:'';
+      summary.textContent=error||`${preview}出纸 ${numbers.join(' → ')} · 共 ${numbers.length*copies} 张`;
       summary.classList.toggle('problem',!!error);
       input.setAttribute('aria-invalid',String(!!error));
       return numbers;
     }
-    function change() { revision++;if(!batch) note();refresh(); }
+    function change() { version=boards.version();revision++;if(!batch) note();refresh(); }
     mode.onchange=change;input.oninput=change;
     function range() {
       let pages=[];
-      try {pages=selection(boards.state(),mode.value,input.value);} catch (_) { /* Invalid input is not a range. */ }
+      try {pages=selected(boards.state());} catch (_) { /* Invalid input is not a range. */ }
       return {mode:mode.value,pages};
     }
     function setRange(value) {
@@ -56,47 +69,51 @@
       mode.value=next;if(next==='custom') input.value=value;change();
     }
 
-    function check(forceConfirm=false) {
-      if(context().sending||context().status==='connecting'||document.hidden) return;
+    function check(forceConfirm=false,remote=null) {
+      if(context().sending||context().status==='connecting'||!remote&&document.hidden) return;
+      const probe=remote?.probe;
       note();
-      const numbers=refresh();
+      const numbers=probe?[1]:refresh();
       if(!numbers.length) return toast(summary.textContent);
-      const saved=boards.state(),{session,copies,epoch,status,dpi,width}=context(),before=revision;
+      const saved=boards.state(),{session,epoch,status,dpi,width}=context(),before=revision,edit=boards.version();
+      const copies=probe?1:context().copies;
       const pages=[],errors=[];
       // Encode every page once, before any part of this batch can reach Android.
       for(const number of numbers) {
         const row=saved.boards[number-1];
         try {
-          const {payload,report}=prepare(row.cfg,copies);
+          const {payload,report}=probe?{payload:probe,report:{}}:prepare(row.cfg,copies);
           const {w,h}=payload;
           if(report.error) errors.push(`第 ${number} 页：${report.error}`);
           else if((dpi&&dpi!==203)||(width&&w*8>(width>96?width:width*8))) {
             errors.push(`第 ${number} 页：打印机分辨率或纸宽不匹配`);
-          } else pages.push({number,name:row.name,payload,heavy:report.heavy,warning:report.warning});
+          } else pages.push({number,name:probe?'轻量测试':row.name,payload,heavy:report.heavy,warning:report.warning||report.borderRisk});
         } catch (_) {errors.push(`第 ${number} 页：标签生成失败，请检查画布`);}
       }
       if(errors.length) {
         note(errors.join('；'),true);toast(errors[0]);return;
       }
-      if(status!=='ready') return deviceSheet();
-      const queued=saved.boards.length>1;
+      if(status!=='ready') return remote?false:deviceSheet();
+      // A remote job always has a unique queue identity, even for one page.
+      const queued=!!remote||saved.boards.length>1;
       if(queued&&(!session||serial+pages.length>32767)) return toast('请重新连接 P1 后确认打印');
       const heavy=pages.some(p=>p.heavy),dark=pages.some(p=>p.payload.density>10);
       const start=()=>{
         const now=context(),latest=boards.state();
         if(now.sending||now.status!=='ready'||session!==now.session||epoch!==now.epoch||document.hidden||
-            revision!==before||copies!==now.copies||saved.boards!==latest.boards||saved.printId!==latest.printId) {
+            revision!==before||edit!==boards.version()||!probe&&copies!==now.copies||saved.boards!==latest.boards||saved.printId!==latest.printId||remote&&!remote.valid()) {
           return toast('连接、页面或打印范围已改变，请重新确认');
         }
+        resetRange();
         if(!queued) {
           busy(true);
           post('print',{...pages[0].payload,session,epoch,job:0,pageKey:0});
           return;
         }
-        batch={session,epoch,copies,pages,index:0,stopped:false};
-        send();
+        batch={session,epoch,copies,pages,index:0,stopped:false,remote};
+        send();return true;
       };
-      if(!queued&&!heavy&&!dark&&!forceConfirm) return start();
+      if(pages.length===1&&!heavy&&!forceConfirm) return start();
       const description=pages.map(({number,name,payload:p,heavy,warning})=>
         `第 ${number} 页 · ${name} · ${p.w} × ${p.h} mm · ${p.light?'轻印':'标准'} · 浓度 ${p.density} / 速度 ${p.speed}`+
         (p.density>10?' · 高浓度':'')+(heavy?' · 大面积黑色':'')+(warning?' · '+warning:''));
@@ -105,7 +122,8 @@
       if(mixed) lines.push('含多种纸型，请确认已装纸张适用。需换纸时请分批打印。');
       if(heavy) lines.push('建议减少黑色填充，先试印一张。');
       if(heavy||dark) lines.push('若出现过打印时突然关机，请取消，先开启轻印模式。');
-      confirmAction(heavy?'确认大面积黑色打印':dark?'确认高浓度打印':'确认打印顺序',lines.join('\n'),
+      if(remote) return {start,description:probe?`打印 1 张 ${probe.w} × ${probe.h} mm 轻量测试页，不使用画布内容。`:lines.join('\n')};
+      confirmAction(heavy?'确认大面积黑色打印':pages.length>1?'确认打印顺序':'确认打印',lines.join('\n'),
         heavy||dark?'继续打印':`打印 ${copies*pages.length} 张`,start);
       return true;
     }
@@ -122,11 +140,13 @@
     document.addEventListener('visibilitychange',()=>{ if(document.hidden) stop(); });
     window.addEventListener('pagehide',()=>stop());
 
-    function end(text,problem=false) {
+    function end(text,problem=false,outcome=problem?'unknown':'completed') {
       clearTimeout(waiting?.timer);
       finishing=context().status==='printing'?waiting:null;
+      const remote=batch.remote;
       batch=waiting=null;
       busy(false);note(text,problem);toast(text);
+      remote?.finish(outcome);
     }
     function expired() {
       if(Date.now()<waiting.deadline) return false;
@@ -140,13 +160,13 @@
       ticket.timer=setTimeout(()=>{if(waiting===ticket) expired();},timeout);
       busy(true);
       note(`正在打印第 ${page().number} 页 · ${index+1}/${pages.length}`);
-      post('print',{...page().payload,session,epoch,job,pageKey});
+      post(batch.remote?.probe?'probe':'print',{...page().payload,session,epoch,job,pageKey});
     }
     function result(evt) {
       if(!matches(evt,waiting)||expired()) return;
       if(evt.ok!==true) {
         $('lastJob').open=true;
-        end(`第 ${page().number} 页：${evt.message||'未收到成功回执'}。已停止后续打印。`,true);
+        end(`第 ${page().number} 页：${evt.message||'未收到成功回执'}。已停止后续打印。`,true,/未知|超时|未收到/.test(evt.message)?'unknown':'failed');
         return;
       }
       waiting.success=true;
@@ -161,12 +181,12 @@
       if(session!==batch.session||UNAVAILABLE.has(status)) {
         end(`连接已改变，已停止后续打印。请核对第 ${page().number} 页出纸。`,true);return;
       }
-      if(epoch!==batch.epoch||document.hidden) stop();
+      if(epoch!==batch.epoch||document.hidden||batch.remote&&!batch.remote.valid()) stop();
       // A sync or ready preceding success cannot release a second page.
       if(status!=='ready'||!matches(evt,waiting)||!waiting.success||expired()) return;
       clearTimeout(waiting.timer);
       feed();
-      if(batch.stopped) return end(`已停止后续打印，已收到第 ${page().number} 页回执。`);
+      if(batch.stopped) return end(`已停止后续打印，已收到第 ${page().number} 页回执。`,false,'stopped');
       if(++batch.index===batch.pages.length) return end(`打印完成 · ${batch.pages.length} 页，共 ${batch.pages.length*batch.copies} 张`);
       send();
     }

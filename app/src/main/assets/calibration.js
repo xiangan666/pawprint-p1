@@ -18,6 +18,16 @@
   const unclear='未能定位四条纸边。可裁去多余背景，保留一圈边缘，或避开桌面反光再拍。';
   const tilt='角度过斜或纸面弯曲，请铺平后正对校准标签拍摄。';
   const missing='未找到完整校准图。请拍清四个方块、上下点列和中心十字。';
+  const symmetricRound=(value,scale=0)=>Math.sign(value)*round(abs(value)+scale*Number.EPSILON)||0;
+  const quantize=({x,y,pw,ph})=>({x:symmetricRound(x),y:symmetricRound(y),pw:round(pw),ph:round(ph)});
+  function checkStock(w,h) {
+    requireThat(Number.isInteger(w)&&w>=30&&w<=48&&Number.isInteger(h)&&h>=20&&h<=60,'纸型不正确，请核对标签宽高。');
+  }
+  function checkMeasurement(w,h,{x,y,pw,ph}) {
+    requireThat(abs(pw-w*D)<=max(88,w*2.1) && abs(ph-h*D)<=max(48,h*2.1),
+      '检测到的纸张比例与设置差距过大，请核对尺寸并重拍。');
+    requireThat(abs(x)<=min(96,w*2.5)&&abs(y)<=min(64,h*2.1),'偏差过大，请检查纸卷挡板、纸张尺寸和拍摄角度。');
+  }
 
   // Two complementary rows encode the requested PRINT canvas in whole mm, not user data.
   function bits(w,h) {
@@ -110,6 +120,14 @@
     requireThat(h.length===4,unclear);
     return h;
   }
+  function fit(samples,len) {
+    let x=0,y=0,xx=0,xy=0;
+    for(const [s,t] of samples) { x+=s; y+=t; xx+=s*s; xy+=s*t; }
+    const n=samples.length;
+    if(!n || xx/n-(x/n)**2<=len*len*.014) return null;
+    const slope=(xy*n-x*y)/(xx*n-x*x);
+    return {slope,offset:(y-x*slope)/n};
+  }
   function line(a,b,pts,short) {
     const len=dist(a,b), u=unit(sub(b,a)), v=perpendicular(u);
     // The hull can land on either tangent of a rounded corner. On a 20 mm
@@ -120,16 +138,45 @@
     let slope,offset;
     for(let pass=0;pass<3;pass++) {
       requireThat(samples.length>len*.38,unclear);
-      let x=0,y=0,xx=0,xy=0;
-      for(const [s,t] of samples) { x+=s; y+=t; xx+=s*s; xy+=s*t; }
-      const n=samples.length;
-      requireThat(xx/n-(x/n)**2>len*len*.014,unclear);
-      slope=(xy*n-x*y)/(xx*n-x*x); offset=(y-x*slope)/n;
+      const fitted=fit(samples,len);
+      requireThat(fitted,unclear);
+      ({slope,offset}=fitted);
       const limit=max(1.7,short*(pass===0?.016:.007));
       samples=samples.filter(([x,y])=>abs(y-offset-x*slope)<limit);
     }
     requireThat(abs(slope)<.19,tilt);
     return {p:plus(a,mul(v,offset)),u:unit(plus(u,mul(v,slope)))};
+  }
+  // 全局阈值只定粗边。沿法线找局部半亮度交点，保留像素中心之间的小数距离。
+  function refineLine(g,w,h,edge,len) {
+    const {p,u}=edge,v=perpendicular(u),samples=[];
+    for(let i=0;i<72;i++) {
+      const s=len*(.15+.7*i/71),[x,y]=plus(p,mul(u,s));
+      const read=t=>{
+        const a=x+v[0]*t-.5,b=y+v[1]*t-.5,l=Math.floor(a),r=Math.floor(b);
+        if(l<0||l+1>=w||r<0||r+1>=h) return NaN;
+        const k=r*w+l,dx=a-l,dy=b-r;
+        return (g[k]*(1-dx)+g[k+1]*dx)*(1-dy)+(g[k+w]*(1-dx)+g[k+w+1]*dx)*dy;
+      };
+      const outer=(read(-4)+read(-3))/2,inner=(read(3)+read(4))/2;
+      if(!(inner-outer>40)) continue;
+      const mid=(inner+outer)/2;
+      let last=read(-2);
+      for(let t=-1;t<=2;t++) {
+        const value=read(t);
+        if(last<=mid&&value>mid&&value-last>(inner-outer)*.1) {
+          samples.push([s,t-1+(mid-last)/(value-last)]); break;
+        }
+        last=value;
+      }
+    }
+    // 弱边、局部反光或圆角不得带动整条边；覆盖不足时保留已通过检查的粗边。
+    const median=samples.map(p=>p[1]).sort((a,b)=>a-b)[samples.length>>1];
+    const good=samples.filter(p=>abs(p[1]-median)<.7);
+    if(good.length<40) return edge;
+    const fitted=fit(good,len);
+    if(!fitted||max(abs(fitted.offset),abs(fitted.offset+len*fitted.slope))>2) return edge;
+    return {p:plus(p,mul(v,fitted.offset)),u:unit(plus(u,mul(v,fitted.slope)))};
   }
   function intersect(a,b) {
     const det=cross(a.u,b.u);
@@ -172,7 +219,12 @@
       requireThat(good>=13,unclear);
     });
     requireThat(part.n/area>.76 && part.n/area<1.035,unclear);
-    return corners;
+    const refined=lines.map((line,i)=>refineLine(g,w,h,line,d[i]));
+    return refined.map((line,i)=>{
+      const p=intersect(refined[(i+3)%4],line);
+      requireThat(p[0]>2&&p[1]>2&&p[0]<w-2&&p[1]<h-2,unclear);
+      return p;
+    });
   }
 
   // A reflection on a colored desk may be as bright as the paper. Estimate the
@@ -265,6 +317,7 @@
   }
 
   function detect(frame,w,h,review=false,expectedKind='any') {
+    checkStock(w,h);
     const {data,width:W,height:H}=frame;
     requireThat(W*H<=2400000 && min(W,H)>=160,'照片分辨率不合适，请重新拍摄。');
     const gray=new Uint8Array(W*H);
@@ -293,18 +346,16 @@
     }
     requireThat(result.solutions.length===1,result.mismatch==='identity'?'A/B 身份点不完整，请拍清十字两侧的小点。':
       result.mismatch?'纸型编码不符或点列模糊。请选回打印校准页时的尺寸，并拍清上下两排小点。':missing);
-    const {kind,x,y,pw,ph,marks,center,residual}=result.solutions[0];
+    const {kind,precise,marks,center,residual}=result.solutions[0];
     // Resolve the observed ID before checking the request. A mismatch is not
     // a reason to retry with a new threshold and reinterpret the same photo.
     requireThat(expectedKind==='any'||kind===expectedKind,expectedKind==='single'?
       '这是双张样张，请切换到「双张精校」。':kind==='single'?'未见 A/B 身份点。旧照片请选「兼容旧单张」。':
       `已选过 ${kind}，请改选 ${expectedKind} 校准照片。`);
-    requireThat(abs(pw-w*8)<=max(88,w*2.1) && abs(ph-h*8)<=max(48,h*2.1),
-      '检测到的纸张比例与设置差距过大，请核对尺寸并重拍。');
-    requireThat(abs(x)<=min(96,w*2.5)&&abs(y)<=min(64,h*2.1),'偏差过大，请检查纸卷挡板、纸张尺寸和拍摄角度。');
+    checkMeasurement(w,h,precise);
     const toImage=p=>P(p[0]/N,p[1]/N);
     const filter=[score&&'抑制反光',light?'浅印增强':high-low<95&&'提高对比'].filter(Boolean).join(' + ')||'原图';
-    const measurement={kind,w,h,x,y,pw,ph,corners,marks:marks.map(toImage),cross:toImage(center),origin:P(.5,.5),residual,filter};
+    const measurement={kind,w,h,...quantize(precise),precise,corners,marks:marks.map(toImage),cross:toImage(center),origin:P(.5,.5),residual,filter};
     if(review) measurement.scan=scanPreview(gray,W,score,P,light,low,high);
     return measurement;
   }
@@ -387,9 +438,8 @@
         const delta=sub([N/2,N/2],center), rawX=dot(delta,ux)/sx, rawY=dot(delta,uy)/sy;
         const [ox,oy]=variantOffset(w,h,kind);
         // raw = paper centre minus measured ink = -(deliberate offset + drift).
-        const x=round(rawX+ox)||0,y=round(rawY+oy)||0;
-        const pw=round(N/sx),ph=round(N/sy);
-        solutions.push({kind,x,y,rawX,rawY,pw,ph,marks:marks.map(b=>b.mid),center,residual:round(residual*100/min(sx,sy))/100});
+        const precise={x:rawX+ox,y:rawY+oy,pw:N/sx,ph:N/sy};
+        solutions.push({kind,precise,marks:marks.map(b=>b.mid),center,residual:round(residual*100/min(sx,sy))/100});
       }
     }
     return {solutions,mismatch};
@@ -417,14 +467,60 @@
   }
   function combine(a,b) {
     requireThat(a&&b&&((a.kind==='A'&&b.kind==='B')||(a.kind==='B'&&b.kind==='A')),'请分别选择 A 和 B 两张校准照。');
-    requireThat([a,b].every(p=>[p.w,p.h,p.pw,p.ph,p.x,p.y].every(Number.isInteger)), '校准数据不完整，请重新选择照片。');
-    requireThat(a.w===b.w&&a.h===b.h&&abs(a.pw-b.pw)<=8&&abs(a.ph-b.ph)<=8,
+    checkStock(a.w,a.h);
+    const [u,v]=[a,b].map(p=>{
+      // 老调用只有整数读数；新照片的显示值不参与一致性检查或平均。
+      const m='precise' in p?p.precise:p;
+      requireThat(m&&['x','y','pw','ph'].every(k=>Number.isFinite(m[k])&&(m===p||p[k]===symmetricRound(m[k]))),
+        '校准数据不完整，请重新选择照片。');
+      return m;
+    });
+    requireThat(a.w===b.w&&a.h===b.h&&abs(u.pw-v.pw)<=8&&abs(u.ph-v.ph)<=8,
       '两张纸的尺寸不一致，请用同一纸卷和纸型重拍。');
-    requireThat(abs(a.x-b.x)<=4&&abs(a.y-b.y)<=4,
+    requireThat(abs(u.x-v.x)<=4&&abs(u.y-v.y)<=4,
       '两次补偿相差超过 0.5 mm，暂不应用。请核对纸边、挡板和走纸后重拍。');
-    const p={x:round((a.x+b.x)/2),y:round((a.y+b.y)/2),pw:round((a.pw+b.pw)/2),ph:round((a.ph+b.ph)/2)};
+    checkMeasurement(a.w,a.h,u); checkMeasurement(a.w,a.h,v);
+    const p=quantize({x:(u.x+v.x)/2,y:(u.y+v.y)/2,pw:(u.pw+v.pw)/2,ph:(u.ph+v.ph)/2});
     geometry(a.w,a.h,p);
     return p;
   }
-  window.PawCalibration={target,detect,combine,geometry,preview};
+
+  function verificationBox(w,h,profile) {
+    checkStock(w,h);
+    requireThat(profile,'请先校准当前纸型。');
+    const area=geometry(w,h,profile);
+    const {pw,ph}=profile;
+    // 以白纸外缘为基准留 2 mm；印头范围不足时两侧同时收进，至少留 4 点。
+    const width=min(pw-pw%2-4*D,area.width-8),height=min(ph-ph%2-4*D,area.height-8);
+    return {width,height,x:area.x+(area.width-width)/2,y:area.y+(area.height-height)/2,margin:(pw-width)/(2*D)};
+  }
+  function verification(canvas,w,h,profile) {
+    const {width,height,x,y,margin}=verificationBox(w,h,profile);
+    canvas.width=w*D; canvas.height=h*D;
+    const c=canvas.getContext('2d');
+    c.fillStyle='#fff'; c.fillRect(0,0,canvas.width,canvas.height);
+    c.fillStyle='#000';
+    for(const top of [y,y+height-2]) c.fillRect(x,top,width,2);
+    for(const left of [x,x+width-2]) c.fillRect(left,y,2,height);
+    const mid=y+height/2;
+    for(const side of [1,-1]) {
+      const edge=side===1?x:x+width;
+      c.fillRect(edge+side*8,mid-1,side*24,2);
+      for(let i=1;i<=8;i++) for(const dy of [-i,i]) c.fillRect(edge+side*(30-i),mid+dy-1,side*2,2);
+    }
+    return {margin};
+  }
+  function recheck(w,h,profile,left,right) {
+    const {margin}=verificationBox(w,h,profile);
+    requireThat([left,right].every(n=>Number.isFinite(n)&&n>=0),'请用毫米填写左右留白，不能是负数。');
+    requireThat(abs(left+right-2*margin)<=.5,'左右留白总宽与验证框不符，请从纸边量到黑框外沿。');
+    requireThat(abs(left-right)<=4,'偏差超过 2 mm，请检查挡板、走纸和纸型后重新校准。');
+    const {x,y,pw,ph}=profile;
+    // 十进制相减可能把半点算成 0.4999999999999991；按两个输入的量级补偿浮点误差。
+    const delta=symmetricRound((right-left)*D/2,(left+right)*D/2);
+    const next={x:x+delta,y,pw,ph};
+    geometry(w,h,next);
+    return next;
+  }
+  window.PawCalibration={target,detect,combine,geometry,preview,verification,recheck};
 })();

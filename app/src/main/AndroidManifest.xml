@@ -1,14 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="net.pawprint.p1" android:versionCode="11" android:versionName="1.5.0">
+    package="net.pawprint.p1" android:versionCode="13" android:versionName="1.6.1">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
     <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
     <!-- Native release checks, updates and optional user-initiated AI requests. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
-    <uses-permission android:name="com.termux.permission.RUN_COMMAND" />
-    <queries><package android:name="com.termux" /></queries>
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="30" />
@@ -18,7 +16,6 @@
     <application android:theme="@style/PawTheme" android:label="爪印工坊"
         android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher"
         android:hardwareAccelerated="true" android:allowBackup="false" android:usesCleartextTraffic="false">
-        <receiver android:name=".UbuntuBridge$Receiver" android:exported="false" />
         <provider android:name=".UpdateFileProvider" android:authorities="net.pawprint.p1.updates"
             android:exported="false" android:grantUriPermissions="true" />
         <activity android:name=".MainActivity" android:exported="true"

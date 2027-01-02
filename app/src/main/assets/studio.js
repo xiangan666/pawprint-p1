@@ -52,6 +52,7 @@ PawUpgrade.start(() => {
   const summary=p=>`${direction(p.x,'右','左')} · ${direction(p.y,'下','上')}`;
   let candidate=null, request=0, pendingPhoto=null, lastCalibration=null, calMode='dual', photos=[], activePhoto=0;
   let connection=0, nextJob=0, calJob=null, finishingJob=0, resumeCal=false;
+  let measurement=null;
   function centered(c,p) {
     return {...c,shiftDots:0,offsetX:0,offsetY:0,alignedWith:fingerprint(p)};
   }
@@ -133,7 +134,6 @@ PawUpgrade.start(() => {
   $('close').onclick=$('cancel').onclick=closeSheet;
   $('backdrop').onclick=e=>{ if (e.target===$('backdrop')) closeSheet(); };
   window.pawBack=()=>{
-    if(ai.linux.back()) return true;
     if(!opening.hidden) {skipIntro();return true;}
     if(sheet==='aiPanel'&&ai.back()) return true;
     if (sheet) { closeSheet(); return true; }
@@ -161,18 +161,20 @@ PawUpgrade.start(() => {
     const p=profiles[stock(c)],key=p?[stock(c),p.x,p.y,p.pw,p.ph].join(':'):'';
     return c.alignedWith===key?c:{...c,shiftDots:0,offsetX:0,offsetY:0,alignedWith:key};
   }
+  const borderConfig=c=>({...printConfig(c),calibration:profiles[stock(c)]||null});
   function paint() {
-    const c=printConfig();
+    const draft=!boards.printable(),c=draft?cfg:printConfig();
     try { report=draw($('label'),c,rawPage,profiles[stock(c)]||null); }
     catch (_) { report={error:'标签生成失败，请检查输入内容'}; }
     $('paper').classList.toggle('tall',$('label').height>$('label').width*.82);
     const size=`${cfg.w} × ${cfg.h} mm`;
     $('size').querySelector('span').textContent=size;
     $('paperSettings').querySelector('span').textContent=size;
-    $('printStock').textContent=`${c.w} × ${c.h} mm`;
+    $('printStock').textContent=`${c.w} × ${c.h} mm${draft?' · 未保存':''}`;
+    $('export').disabled=draft;
     $('printQuality').textContent=`${c.light?'轻印':'标准'} · 浓度 ${c.density} / 速度 ${c.speed}`;
     $('calSummary').textContent=profile()?`已校准 · ${summary(profile())}`:'双张精校 · 自动识别 A / B';
-    $('warning').textContent=report.error||report.warning||'';
+    $('warning').textContent=[report.error||report.warning,report.borderRisk&&`${report.borderRisk} 点大图查看调整。`].filter(Boolean).join(' ');
     $('warning').hidden=!$('warning').textContent;
     queue.refresh();
   }
@@ -182,7 +184,8 @@ PawUpgrade.start(() => {
     archive:saveCanvas,render:renderBoard,activate:next=>{
       cfg=next;alignStock();designer.open(cfg);copies=1;counts();settings();paint();
     }});
-  const ai=PawAiPanel({boards,make,icon,render:renderBoard,showSheet,closeSheet,post,toast,native,designer,changeTab,confirmAction,
+  const borderReview=PawBorders.review({boards,borderConfig,closeSheet,changeTab,toast,get:()=>cfg});
+  const ai=PawAiPanel({boards,make,icon,render:renderBoard,borderConfig,showSheet,closeSheet,post,toast,native,designer,changeTab,confirmAction,
     settingsFor:id=>section($(id)?.closest('.settings-body>section')?.id),
     gallery:()=>gallery,candidates,connect:connectCandidate,print:()=>queue.check(true),
     range:()=>queue.range(),setRange:value=>queue.setRange(value),batchExport:aiBatchExport,
@@ -220,7 +223,7 @@ PawUpgrade.start(() => {
     applyTemplate(item);return sheet==='confirm'?'等待确认替换编辑稿':'已调用模板';
   }
   $('printBoard').addEventListener('change',paint);
-  $('printEdit').onclick=()=>{if(!boards.select(boards.printed().id)) return toast('这张画布待删除，可在管理画布中放弃修改');changeTab('edit');};
+  $('printEdit').onclick=()=>changeTab('edit');
   $('draftNotice').onclick=()=>changeTab('edit');
   function dockAssistant(docked) {
     const b=$('aiFloat'),anchor=$(docked?'settingsPreview':'backdrop');
@@ -232,7 +235,6 @@ PawUpgrade.start(() => {
     dockAssistant(tab==='settings');
     $('settingsBack').hidden=!button;$('settingsTitle').textContent=button?.querySelector('span').firstChild.nodeValue||'设置';
     document.querySelector('.settings-body').scrollTop=0;pawLog('SETTINGS',entries.indexOf(button)+1);
-    if(id==='linuxPage') ai.linux.status();
   }
   for(const b of all('[data-section]')) b.onclick=()=>section(b.dataset.section);
   $('settingsBack').onclick=()=>section();
@@ -532,6 +534,8 @@ PawUpgrade.start(() => {
   // any in-flight decoder result. Only four measured integers enter storage.
   function clearPhotoViews() {
     pendingPhoto=null; candidate=null;
+    measurement=null; $('calMeasure').hidden=true; $('calProcedure').hidden=false;
+    $('calLeft').value=$('calRight').value=''; $('calAdjust').disabled=true;
     for (const id of ['calPhoto','calScan','calAfter']) $(id).width=$(id).height=1;
     $('calRecommendation').textContent='';
     $('calFile').value=''; $('calSetup').hidden=false; $('calReview').hidden=true;
@@ -555,10 +559,13 @@ PawUpgrade.start(() => {
   }
   function photoControls() {
     const expected=expectedPhoto();
+    $('calVerify').hidden=!profile()||calMode!=='dual'||!!photos.length||!!measurement;
+    $('calSingle').hidden=calMode!=='dual'||!!photos.length;
+    $('calDual').hidden=calMode==='dual';
     $('calChoose').textContent=expected==='single'?'选择旧版单张照片':expected==='any'?'选择第 1 张照片 · A 或 B':`选择第 2 张照片 · ${expected}`;
     $('calRestart').hidden=calMode!=='dual'||!photos.length;
     $('calPrint').hidden=calMode!=='dual'||!!photos.length;
-    $('calManage').hidden=!!photos.length || ($('calClear').hidden && $('calUndo').hidden);
+    $('calManage').hidden=!!measurement||!!photos.length || ($('calClear').hidden && $('calUndo').hidden);
   }
   function resetPhotos(mode) {
     clearPhotoViews(); calMode=mode; photos=[];
@@ -568,7 +575,7 @@ PawUpgrade.start(() => {
     if(dual) cal.target($('calTargetB'),cfg.w,cfg.h,'B');
     $('calTargetB').hidden=!dual; $('calTarget').parentElement.classList.toggle('single',!dual);
     $('calStock').textContent=`${cfg.w} × ${cfg.h} mm`;
-    $('calDescription').textContent=dual?'A、B 各 1 张 · 不印画布内容':'仅识别旧版居中样张';
+    $('calDescription').textContent=dual?'双张精校 · A、B 各 1 张，不印画布内容':'导入旧样张 · 仅识别旧版居中靶';
     $('calPrior').textContent=profile()?`本纸型：${summary(profile())}。重新校准不叠加。`:'先量白色贴纸，不含底纸和间隙。48 mm 是打印头最大宽度，不一定是纸宽。';
     $('calClear').hidden=!profile(); $('calUndo').hidden=lastCalibration?.key!==stock();
     photoControls();
@@ -581,30 +588,72 @@ PawUpgrade.start(() => {
     resetPhotos('dual'); updatePrinter();
   }
   $('calOpen').onclick=openCal;
-  function endCalibrationJob(message,problem=false) {
+  function endCalibrationJob(message,problem=false,outcome=problem?'unknown':'completed') {
     finishingJob=status==='printing'?calJob.job:0;
+    if(calJob.remote&&outcome!=='next') calJob.remote.finish(outcome);
     clearTimeout(calJob.timer); calJob=null;
     sending=status==='printing'; updatePrinter();
     if(sheet==='calPanel' && message) calMessage(message,problem);
     else if(problem) toast(message);
   }
-  function startCalibrationPrint(kind,{w,h,gap100,session}) {
+  function startCalibrationPrint(kind,{w,h,gap100,session,baseline,remote}) {
+    const verify=kind==='V';
     if (sheet!=='calPanel'||calMode!=='dual'||status!=='ready'||sending||session<=0||session!==connection||
-        cfg.w!==w||cfg.h!==h||cfg.gap100!==gap100||document.hidden) {
+        cfg.w!==w||cfg.h!==h||cfg.gap100!==gap100||document.hidden||verify&&(!baseline||baseline!==profile())||remote&&!remote.valid()) {
+      remote?.finish('stopped');
       return calMessage('连接、纸型或页面已改变，未发送。请重新确认。',true);
     }
-    const job=++nextJob, png=$(kind==='A'?'calTarget':'calTargetB').toDataURL('image/png').split(',')[1];
+    const target=verify?document.createElement('canvas'):$(kind==='A'?'calTarget':'calTargetB');
+    const margin=verify?cal.verification(target,w,h,baseline).margin:null;
+    const job=++nextJob,png=target.toDataURL('image/png').split(',')[1];
     // The native single-page timeout is 49 s. Do not continue on a late
     // receipt, including one queued while the WebView timers were paused.
-    calJob={w,h,gap100,session,kind,job,deadline:Date.now()+55000};
+    calJob={w,h,gap100,session,kind,job,baseline,margin,remote,deadline:Date.now()+55000};
     calJob.timer=setTimeout(()=>{
       if(calJob?.job!==job) return;
       endCalibrationJob('回执超时，已停止后续任务。请先核对出纸。',true); post('sync');
     },55000);
     sending=true; updatePrinter();
     calMessage(`正在打印 ${kind}，请等待回执。关闭面板将停止发送后续样张。`);
-    post('calibrationPrint',{w,h,gap100,session,job,kind,copies:1,density:6,speed:1,shiftDots:0,light:true,png});
+    post(verify?'verificationPrint':'calibrationPrint',{w,h,gap100,session,epoch,job,kind,copies:1,density:6,speed:1,shiftDots:0,light:true,png});
+    return true;
   }
+  $('calVerify').onclick=()=>{
+    if(sending||!profile()||photos.length||pendingPhoto||measurement||calMode!=='dual'||status==='connecting') return;
+    if(status!=='ready') {closeSheet();resumeCal=true;deviceSheet();return;}
+    const {w,h,gap100}=cfg,session=connection,baseline=profile();
+    confirmAction('打印一张居中验证框',`${w} × ${h} mm · 使用本纸型校准，不印画布，也不套用缩放和微调。固定纸卷和挡板，测量时保持出纸朝向。`,'打印验证框',()=>{
+      openCal();startCalibrationPrint('V',{w,h,gap100,session,baseline});
+    },openCal);
+  };
+  function validMeasure(j) {
+    return j&&sheet==='calPanel'&&j.session===connection&&j.w===cfg.w&&j.h===cfg.h&&j.gap100===cfg.gap100&&j.baseline===profile()&&status==='ready';
+  }
+  function showMeasure(j) {
+    if(!validMeasure(j)) return calMessage('验证单与当前纸型、设备或校准不一致，请重新验证。',true);
+    measurement=j;photoControls();$('calProcedure').hidden=true;$('calMeasure').hidden=false;
+    $('calRuler').textContent=`保持出纸方向，不要旋转。沿箭头从白贴纸左右边缘量到黑框外沿，不含底纸。理论每侧 ${j.margin} mm。`;
+    $('calDescription').textContent='已打印验证框 · 不重复使用旧读数';
+    $('calDelta').textContent='请填写两侧留白。若多张偏移不同，先检查挡板和走纸。';$('calDelta').classList.remove('problem');
+    calMessage('仅修正本纸型，清除额外位置微调；保留缩放，可撤销。');
+    $('calMeasure').scrollIntoView({block:'nearest'});
+  }
+  function measureDelta() {
+    $('calAdjust').disabled=true;
+    if(!validMeasure(measurement)||sending||document.hidden) return;
+    const l=$('calLeft').value.trim(),r=$('calRight').value.trim(),note=$('calDelta');
+    note.classList.remove('problem');
+    if(!l||!r) {note.textContent='请输入两侧留白。';return;}
+    try {
+      const next=cal.recheck(cfg.w,cfg.h,measurement.baseline,Number(l),Number(r)),delta=next.x-measurement.baseline.x;
+      if(!delta) {note.textContent='已居中或偏差不足半个打印点，无需修正。';return;}
+      note.textContent=`实印${delta<0?'偏右':'偏左'} ${Number((Math.abs(Number(l)-Number(r))/2).toFixed(4))} mm，建议${delta<0?'左移':'右移'} ${Math.abs(delta)} 点。修正后：${summary(next)}。`;
+      $('calAdjust').disabled=false;return next;
+    } catch(e) {note.textContent=e.message;note.classList.add('problem');}
+  }
+  $('calLeft').oninput=$('calRight').oninput=measureDelta;
+  $('calSkip').onclick=()=>resetPhotos('dual');
+  $('calAdjust').onclick=()=>{const p=measureDelta();if(p) applyProfile(p,'居中修正已保存 · 可撤销');};
   $('calPrint').onclick=()=>{
     if (sending || status==='connecting'||calMode!=='dual'||photos.length) return;
     if (status!=='ready') { closeSheet(); resumeCal=true; deviceSheet(); return; }
@@ -747,11 +796,13 @@ PawUpgrade.start(() => {
     pawLog('CAL_APPLY');settings(); paint(); closeSheet(); window.scrollTo(0,0); toast(message);
     return true;
   }
-  $('calApply').onclick=()=>{
-    if(!candidate||candidate.key!==stock()||sending) return;
+  function applyProfile(p,message) {
     const {offsetX,offsetY,shiftDots}=cfg;
     const undo={key:stock(),p:profile(),positions:{offsetX,offsetY,shiftDots}};
-    if(commitProfile(candidate.p,{},'已校准本纸型 · 可在校准页撤销')) lastCalibration=undo;
+    if(commitProfile(p,{},message)) lastCalibration=undo;
+  }
+  $('calApply').onclick=()=>{
+    if(candidate&&candidate.key===stock()&&!sending) applyProfile(candidate.p,'已校准本纸型 · 可回校准页验证居中或撤销');
   };
   $('calUndo').onclick=()=>{
     if(!sending&&lastCalibration?.key===stock()&&commitProfile(lastCalibration.p,lastCalibration.positions,'已撤销校准')) lastCalibration=null;
@@ -815,10 +866,11 @@ PawUpgrade.start(() => {
     designer.open(cfg);settings();paint();closeSheet();changeTab('edit');toast('已适配新尺寸，保存后用于打印');
   };
   $('designPreview').onclick=$('zoom').onclick=$('paper').onclick=()=>{
-    const draft=tab==='edit'&&boards.pending(),c=draft?cfg:printConfig(),canvas=document.createElement('canvas');
+    const draft=!boards.printable(),c=draft?cfg:printConfig(),canvas=document.createElement('canvas');
     const p=profiles[stock(c)]||null,result=draw(canvas,c,undefined,p);
     $('full').src=canvas.toDataURL();$('download').hidden=draft;
     $('dimensions').textContent=result.error||`${p?`预计纸面 ${canvas.width} × ${canvas.height} 点 · 导出与打印含补偿的原图 `:''}${c.w} × ${c.h} mm  ·  ${c.w*8} × ${c.h*8} 点  ·  203 DPI`;
+    borderReview(borderConfig(c),result.borderRisk||'',tab==='print');
     showSheet('preview',draft?'编辑稿预览 · 未保存':'打印预览');
   };
   function payloadFor(c,canvas,copies) {
@@ -837,6 +889,7 @@ PawUpgrade.start(() => {
     return {payload,report};
   }
   function exportCurrent() {
+    if(!boards.printable()) return toast('请先保存当前画布');
     paint();const c=printConfig();
     if (report.error) return toast(report.error);
     const filename=saved.find(s=>s.id===c.recordId)?.name||designs.find(s=>s.id===c.designId)?.name||boards.printed().name;
@@ -899,6 +952,7 @@ PawUpgrade.start(() => {
     $('print').disabled=sending||status==='connecting';
     $('probe').disabled=sending||status==='connecting';
     $('calPrint').disabled=sending||status==='connecting'||!native;
+    $('calVerify').disabled=$('calPrint').disabled;
     $('calPrint').textContent=calJob?`等待 ${calJob.kind} 回执…`:online?'打印 A、B 两张样张':'先连接 P1';
     $('calDual').disabled=$('calSingle').disabled=sending;
     $('calChoose').disabled=$('calOpen').disabled=sending;
@@ -1043,8 +1097,9 @@ PawUpgrade.start(() => {
     if(native) post('openVersions');else window.open($('repo').textContent+'/releases','_blank','noopener');
   };
   window.pawEvent=evt=>{
-    if(evt.type==='ubuntuPause') return ai.linux.pause();
-    if(['ubuntuStatus','ubuntuResult','aiReply','aiConfig','aiDelta','aiPicture','aiDocument','aiExport'].includes(evt.type)) return ai.reply(evt);
+    if(evt.type==='mcpStatus'||evt.type==='mcpCall') return mcp.event(evt);
+    if(evt.type==='logs') mcp.logs(evt.enabled);
+    if(['aiReply','aiConfig','aiDelta','aiPicture','aiDocument','aiExport'].includes(evt.type)) return ai.reply(evt);
     if(evt.type==='updateProgress') return updateProgress(evt);
     if(evt.type==='templateFile') return exchange.reply(evt);
     if(evt.type==='updates') return updateReply(evt);
@@ -1104,6 +1159,7 @@ PawUpgrade.start(() => {
       if(changed) queue.reset();
       connection=evt.session??0;
       status=evt.status; printerName=evt.name;
+      if(measurement&&!validMeasure(measurement)) {resetPhotos('dual');calMessage('连接或纸型已改变，原验证单已失效。',true);}
       epoch=evt.epoch??epoch;
       retry=status==='connecting'?range(evt.retry,1,3,0):0;
       const online=status==='ready'||status==='printing';
@@ -1121,7 +1177,9 @@ PawUpgrade.start(() => {
           if(job.stopped||document.hidden||sheet!=='calPanel'||Date.now()>=job.deadline) {
             endCalibrationJob('已停止后续打印，请核对出纸。',true);
           } else if(job.kind==='A') {
-            endCalibrationJob(''); startCalibrationPrint('B',job);
+            endCalibrationJob('',false,'next'); startCalibrationPrint('B',job);
+          } else if(job.kind==='V') {
+            endCalibrationJob('');showMeasure(job);
           } else endCalibrationJob('A、B 已打印。请各拍一张，按任意顺序选图。');
         }
       }
@@ -1144,7 +1202,8 @@ PawUpgrade.start(() => {
         if(evt.session!==calJob.session||evt.job!==calJob.job) return;
         if(!evt.ok || Date.now()>=calJob.deadline) {
           $('lastJob').open=true;
-          endCalibrationJob(evt.ok?'回执超时，请核对出纸。':evt.message,true);
+          endCalibrationJob(evt.ok?'回执超时，请核对出纸。':evt.message,true,
+            evt.ok||/超时|未知|未收到/.test(evt.message)?'unknown':'failed');
         } else {
           calJob.success=true;
           if(sheet==='calPanel') calMessage(`${calJob.kind} 已收到成功回执，等待设备就绪…`);
@@ -1167,7 +1226,66 @@ PawUpgrade.start(() => {
       else toast(evt.message);
       updatePrinter();
     } else if (evt.type==='notice') toast(evt.message);
+    mcp.review();
   };
+  // The server sees domain snapshots and explicit operations, never a generic
+  // DOM dispatcher, the provider configuration, device names or history.
+  const mcp=PawMcp({native,post,toast,boards,ai,designer,queue,confirmAction,closeSheet,prepare,borderConfig,deviceSheet,
+    get:()=>({cfg,tab,sheet,autoUpdates,copies,designs,saved,sending,session:connection,epoch,status,retry,dpi,width,battery,reading,
+      transfer:transfer||exchange.busy(),editing:designer.busy()||document.body.classList.contains('typing'),
+      profile:profile(),canUndoCal:lastCalibration?.key===stock()}),
+    repaint:()=>{settings();paint();},library:aiLibrary,load:shelf.load,openDraft,
+    archive:(kind,name,guard)=>{
+      const template=kind==='template';
+      const item=template?entry(name,{pages:boards.list()}):{id:newId(),name,cfg:{...cfg,design:D.copy(cfg.design),designId:'',recordId:'',loose:false}};
+      if(!item||!template&&!item.cfg.design.items.length) throw Error('请检查画布内容和名称');
+      guard();
+      if(!commitState(cfg,template?[item,...designs]:designs,template?saved:[item,...saved])) throw Error('作品写入失败');
+      if(tab==='shelf') listRecords();if(tab==='styles') thumbnails();
+    },
+    devices:()=>({generation:scanGeneration,candidates:candidates().map((_,i)=>i+1),scanning:scanActive}),
+    connect:(generation,n)=>{if(generation!==scanGeneration) throw Error('蓝牙列表已变化');connectCandidate(candidates(),n);},
+    stop:()=>{if(queue.active()) {queue.stop();return true;}if(calJob){calJob.stopped=true;return true;}return false;},
+    calPrint:(verify,remote)=>{
+      const {w,h,gap100}=cfg;openCal();
+      return startCalibrationPrint(verify?'V':'A',{w,h,gap100,session:connection,baseline:profile(),remote});
+    },
+    calChange:action=>{
+      if(action==='undo'||action==='clear') {
+        const back=action==='undo'?lastCalibration:null;
+        if(!commitProfile(back?.p||null,back?.positions||{},'已更新本纸型的校准')) return false;
+        lastCalibration=null;return true;
+      }
+      const old={...profiles};
+      if(action==='reset') for(const key of Object.keys(profiles)) delete profiles[key];
+      const next=action==='center'?centered(cfg,profile()):{...cfg,...(action==='reset'?defaults:recommended)};
+      if(!commitState(next)) {Object.assign(profiles,old);return false;}
+      if(action==='reset') {lastCalibration=null;copies=1;counts();}
+      settings();paint();return true;
+    },
+    handoff:(action,name)=>{
+      switch(action) {
+        case 'import': changeTab('styles');$('importTemplate').click();break;
+        case 'export': aiLibrary('exportTemplate',name);break;
+        case 'bundle': aiBatchExport();break;
+        case 'png': exportCurrent();break;
+        case 'artwork': changeTab('edit');designer.pick();break;
+        case 'calibration': case 'legacy': openCal();if(action==='legacy') resetPhotos('single');selectPhoto();break;
+        case 'gap': $('gapOpen').click();break;
+        case 'chat': $('aiFloat').click();$('aiGeneral').click();break;
+        case 'studio': $('aiOpen').click();break;
+        case 'providers': $('aiSettings').click();break;
+        case 'search': $('settingsWeb').click();break;
+        case 'preferences': $('settingsPrefs').click();break;
+        case 'logs': openLog();break;
+        case 'export_logs': post('exportLogs');break;
+        case 'clear_logs': post('clearLogs');break;
+        case 'check_update': if(updateBusy) throw Error('正在检查更新');checkUpdates();break;
+        case 'update': changeTab('settings');section('aboutPage');if(release) showUpdate();break;
+        case 'bluetooth': case 'permissions': case 'location': post(action);break;
+        default: throw Error('暂不支持该操作');
+      }
+    }});
   designer.open(cfg);settings();store();updatePrinter();changeTab('print');post('sync');
   if(autoUpdates&&native) checkUpdates();
   if (native && typeof native.lastTrace==='function') showTrace(native.lastTrace());

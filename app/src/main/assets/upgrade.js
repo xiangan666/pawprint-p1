@@ -3,7 +3,7 @@
 (() => {
   'use strict';
   const $=id=>document.getElementById(id),native=window.PawAndroid,files=!!native?.shelfGet,device=!!native?.buildNumber;
-  const build=device?native.buildNumber():11,keys=['root','aichats','aiprefs','myparts'];
+  const build=device?native.buildNumber():13,keys=['root','aichats','aiprefs','myparts'];
   const check=ok=>{if(!ok) throw Error('本机数据校验失败');};
   const diagnostic=window.pawLog=(code,n=0)=>{try {native?.diagnostic?.(code,Number.isSafeInteger(n)?n:0);}catch{}};
   addEventListener('error',e=>diagnostic('JS_ERROR',e.lineno));
@@ -130,7 +130,7 @@
           else PawShelf(native).save(next,true);
           const verify=PawShelf(native).read();check(!verify.readFailed&&verify.printId===next.printId&&verify.boards.length===next.boards.length);
           await step(82,'更新加密的供应商配置');
-          if(device) check(native.upgradeAi());
+          if(device) check(['ready','deferred'].includes(native.upgradeAi()));
           await step(95,'核对并提交新版本');
           if(device) check(native.finishUpgrade());
           committed=true;
