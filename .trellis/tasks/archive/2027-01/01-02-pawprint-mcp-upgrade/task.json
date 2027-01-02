@@ -1,0 +1,33 @@
+{
+  "id": "pawprint-mcp-upgrade",
+  "name": "pawprint-mcp-upgrade",
+  "title": "爪印工坊 MCP 服务器与打印体验升级",
+  "description": "让本机 MCP 客户端调用爪印工坊各项功能，移除 Ubuntu 工作区，普通打印默认当前画布。",
+  "status": "completed",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "xiangan666",
+  "assignee": "xiangan666",
+  "createdAt": "2027-01-02",
+  "completedAt": "2027-01-02",
+  "branch": null,
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [
+    "01-02-remove-ubuntu",
+    "01-02-print-current-board",
+    "01-02-local-mcp-server",
+    "01-02-ai-border-safety",
+    "01-02-calibration-accuracy",
+    "01-02-ai-attachments"
+  ],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {}
+}
